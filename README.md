@@ -19,6 +19,7 @@
 ## Table of contents
 
 - [About](#about)
+- [Download](#download)
 - [Features](#features)
 - [Screenshots](#screenshots)
 - [How to play](#how-to-play)
@@ -40,6 +41,18 @@ The game has no ads, no leagues, no timers that punish you and no network access
 generated on the fly and are endless.
 
 The user interface is in French.
+
+## Download
+
+Ready-to-run executables are on the [Releases page](https://github.com/Teddy57600/MazeArrow-Windows/releases/latest).
+Download either one and run it: there is nothing to install.
+
+| File | Version | Size |
+|---|---|---|
+| `MazeArrow.exe` | .NET (WPF) | about 59 MB |
+| `MazeArrowRust.exe` | Rust (egui) | about 9 MB |
+
+The executables are not code-signed, so Windows SmartScreen may show a warning on first launch.
 
 ## Features
 
