@@ -63,8 +63,10 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Level selection screen**: every level reached can be replayed, with its best star rating and
   best time.
 - **Undo for the last mistake**, once per level: the life and the star are given back.
-- **Silhouette levels**: every third level is a shape (heart, star, cat, house, fir tree, fish,
-  moon, mushroom, ring and more) instead of a rectangle.
+- **Silhouette levels**: one level in two is a shape instead of a rectangle, out of nineteen:
+  heart, star, cat, house, fir tree, fish, moon, mushroom, butterfly, crown, clover, lightning bolt
+  and more. (At the slow pace and in the four fixed difficulties, it is one level in three, out of
+  the first thirteen shapes.)
 - **Five difficulty settings**: progressive (the default), easy, medium, hard and expert, each with
   its own progress.
 - **Three paces for the progressive difficulty**: slow, normal (the default) or fast. At the normal

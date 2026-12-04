@@ -17,7 +17,7 @@ Barre de progression : 3 %
 Victoire affichée : True, niveau suivant = 2, record du niveau 1 = 2 étoiles (attendu 2), débloqué = 2 (attendu 2)
 Écran des niveaux : True, 1 niveau terminé  ·  2 étoiles
 Niveau choisi dans la grille : 1 (attendu 1)
-Niveau 12 selon le rythme : lent 24 flèches (attendu 24), normal 79, rapide 91
+Niveau 12 selon le rythme : lent 24 flèches (attendu 24), normal 65, rapide 99
 Plus de vies affiché : True
 Annulation depuis la carte : vies=1 (attendu 1), carte fermée = True
 Parcours terminé sans exception.

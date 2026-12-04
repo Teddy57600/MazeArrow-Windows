@@ -63,6 +63,10 @@ pub struct Settings {
     /// Meilleurs résultats, par clé « difficulté-niveau » ; en difficulté progressive aux rythmes
     /// normal et rapide, « 0n-niveau » et « 0r-niveau » (le rythme lent garde les clés d'origine).
     pub records: BTreeMap<String, LevelRecord>,
+    /// Version des niveaux auxquels correspondent les records des rythmes normal et rapide
+    /// (`RHYTHM_RECORDS`). Absent d'un fichier plus ancien, donc lu à 0.
+    #[serde(default)]
+    pub rhythm_records: i32,
     pub window: Option<WindowPlacement>,
     /// Réduction de l'affichage choisie à la molette, gardée d'un niveau à l'autre (1 = taille normale).
     pub zoom: f64,
@@ -88,6 +92,7 @@ impl Default for Settings {
             current: None,
             tutorial_done: false,
             records: BTreeMap::new(),
+            rhythm_records: RHYTHM_RECORDS,
             window: None,
             zoom: 1.0,
             min_zoom: 0.4,
@@ -99,6 +104,10 @@ impl Default for Settings {
 fn file_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("MazeArrow").join("settings.json"))
 }
+
+/// À incrémenter quand les niveaux des rythmes normal et rapide changent : leurs records, qui
+/// décrivent alors d'autres niveaux, sont effacés au chargement. Le total d'étoiles est gardé.
+const RHYTHM_RECORDS: i32 = 1;
 
 impl Settings {
     /// Rythme qui s'applique à une difficulté : celui des options en progressif, aucun ailleurs.
@@ -141,6 +150,10 @@ impl Settings {
                 }
                 s.difficulty = s.difficulty.min(4);
                 s.progress_speed = s.progress_speed.min(2);
+                if s.rhythm_records != RHYTHM_RECORDS {
+                    s.records.retain(|k, _| !k.starts_with("0n-") && !k.starts_with("0r-"));
+                    s.rhythm_records = RHYTHM_RECORDS;
+                }
                 s.min_zoom = if s.min_zoom.is_finite() { s.min_zoom.clamp(0.25, 1.0) } else { 0.4 };
                 s.zoom = if s.zoom.is_finite() { s.zoom.clamp(s.min_zoom, 1.0) } else { 1.0 };
                 // Un joueur qui a déjà progressé (fichier d'une version antérieure) n'a pas besoin du tutoriel.

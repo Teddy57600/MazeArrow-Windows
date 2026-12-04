@@ -1393,7 +1393,7 @@ impl App {
             }
             24 => {
                 t.log.push(format!("Niveau choisi dans la grille : {} (attendu 1)", self.level_number));
-                self.s.levels[0] = 3;
+                self.s.levels[0] = 2;
                 self.load_level(false);
                 // Captures du README : partie entamée (barre de progression) et indice affiché.
                 self.test_play_hints(14, now);

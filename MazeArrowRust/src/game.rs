@@ -8,7 +8,7 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 /// À incrémenter si la génération change : les parties sauvegardées deviennent alors invalides.
-pub const GEN_VERSION: i32 = 2;
+pub const GEN_VERSION: i32 = 3;
 
 pub const DIFFICULTY_NAMES: [&str; 5] = ["Progressive", "Facile", "Moyen", "Difficile", "Expert"];
 
@@ -538,7 +538,10 @@ fn shuffle(list: &mut [Cell], rnd: &mut DotNetRandom) {
 // Fabrique : le niveau n° N d'une difficulté donnée, toujours identique pour un même numéro.
 // ---------------------------------------------------------------------------------------------
 
-const SHAPES: [(&str, fn(f64, f64) -> bool); 13] = [
+/// Les 13 premières silhouettes sont celles des niveaux d'origine : ne pas changer leur ordre.
+const LEGACY_SHAPES: usize = 13;
+
+const SHAPES: [(&str, fn(f64, f64) -> bool); 19] = [
     ("Cœur", heart),
     ("Disque", |u, v| u * u + v * v <= 1.0),
     ("Maison", house),
@@ -555,6 +558,12 @@ const SHAPES: [(&str, fn(f64, f64) -> bool); 13] = [
     }),
     ("Croix", |u, v| u.abs() <= 0.42 || v.abs() <= 0.42),
     ("Hexagone", |u, v| v.abs() <= 0.88 && v.abs() <= 1.76 * (1.0 - u.abs())),
+    ("Papillon", butterfly),
+    ("Goutte", drop_shape),
+    ("Couronne", crown),
+    ("Trèfle", clover),
+    ("Éclair", lightning),
+    ("Flèche", big_arrow),
 ];
 
 /// Arrondi au plus proche, les demis vers le pair, comme `Math.Round` de .NET.
@@ -618,8 +627,15 @@ pub fn create_level(difficulty: usize, number: i32, speed: usize) -> Level {
     let mut w = round(h as f64 * 1.3);
     let mut shape = None;
     let mut shape_name = "Rectangle";
-    if number % 3 == 0 {
-        let s = SHAPES[((number / 3 - 1) as usize) % SHAPES.len()];
+    // Niveaux d'origine : une silhouette sur trois, parmi les 13 premières. Aux rythmes normal
+    // et rapide : une sur deux, parmi toutes.
+    let pick = if legacy {
+        (number % 3 == 0).then(|| ((number / 3 - 1) as usize) % LEGACY_SHAPES)
+    } else {
+        (number % 2 == 0).then(|| ((number / 2 - 1) as usize) % SHAPES.len())
+    };
+    if let Some(i) = pick {
+        let s = SHAPES[i];
         shape = Some(s.1);
         shape_name = s.0;
         // Une silhouette n'est lisible qu'avec assez de cases.
@@ -656,6 +672,39 @@ pub fn create_tutorial() -> Level {
 }
 
 // --- Silhouettes : u, v dans [-1, 1], v vers le bas ---
+
+fn butterfly(u: f64, v: f64) -> bool {
+    let a = u.abs();
+    a <= 0.16 && v.abs() <= 0.8
+        || ell(a, v, 0.55, -0.42, 0.42, 0.5)
+        || ell(a, v, 0.42, 0.52, 0.32, 0.4)
+}
+
+fn drop_shape(u: f64, v: f64) -> bool {
+    ell(u, v, 0.0, 0.32, 0.68, 0.68) || tri(u, v, 0.0, -1.0, -0.6, 0.0, 0.6, 0.0)
+}
+
+fn crown(u: f64, v: f64) -> bool {
+    let a = u.abs();
+    a <= 0.92 && (0.25..=0.85).contains(&v)
+        || tri(a, v, 0.92, -0.72, 0.92, 0.3, 0.3, 0.3)
+        || tri(u, v, 0.0, -0.88, -0.48, 0.3, 0.48, 0.3)
+}
+
+fn clover(u: f64, v: f64) -> bool {
+    ell(u, v, 0.0, -0.56, 0.4, 0.4)
+        || ell(u.abs(), v, 0.56, 0.06, 0.4, 0.4)
+        || ell(u, v, 0.0, -0.08, 0.22, 0.22)
+        || u.abs() <= 0.12 && (0.0..=1.0).contains(&v)
+}
+
+fn lightning(u: f64, v: f64) -> bool {
+    tri(u, v, 0.7, -1.0, -0.85, 0.25, 0.4, 0.25) || tri(u, v, 0.85, -0.25, -0.4, -0.25, -0.7, 1.0)
+}
+
+fn big_arrow(u: f64, v: f64) -> bool {
+    tri(u, v, 0.0, -1.0, -0.92, 0.02, 0.92, 0.02) || u.abs() <= 0.38 && (0.0..=1.0).contains(&v)
+}
 
 fn heart(u: f64, v: f64) -> bool {
     let (x, y) = (u * 1.25, -v * 1.25 + 0.25);
