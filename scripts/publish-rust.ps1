@@ -1,5 +1,4 @@
-# Régénère dist\MazeArrowRust.exe (version Rust, egui) : un seul exécutable, sans rien à installer.
-# dist\MazeArrow.exe (version .NET, scripts\publish.ps1) n'est pas touché.
+# Régénère dist\MazeArrowRust.exe : un seul exécutable, sans rien à installer.
 $ErrorActionPreference = 'Stop'
 $root = Split-Path $PSScriptRoot -Parent
 $dist = Join-Path $root 'dist'

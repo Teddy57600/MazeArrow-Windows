@@ -1151,7 +1151,7 @@ impl App {
             self.autotest = Some(t);
             return;
         }
-        // Mêmes libellés que le parcours de la version .NET, pour pouvoir comparer les deux journaux.
+        // Libellés stables : le journal est comparé à `scripts\reference\autotest.txt`.
         let b = |v: bool| if v { "True" } else { "False" };
         let mut wait = 0.15;
         let mut advance = true;
@@ -1507,7 +1507,7 @@ fn pill_size(ui: &egui::Ui, kind: Pill, icon: Option<&str>, text: &str) -> Vec2 
     vec2(galley.size().x + icon_w + pad.x * 2.0, galley.size().y + pad.y * 2.0)
 }
 
-/// Bouton arrondi, avec pictogramme facultatif, aux mêmes proportions que ceux de la version .NET.
+/// Bouton arrondi, avec pictogramme facultatif.
 fn pill(ui: &mut egui::Ui, th: &Theme, kind: Pill, icon: Option<&str>, text: &str) -> egui::Response {
     pill_enabled(ui, th, kind, icon, text, true)
 }

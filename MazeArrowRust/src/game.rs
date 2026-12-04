@@ -1,7 +1,8 @@
 //! Moteur du jeu : niveaux, générateur et fabrique de niveaux.
 //!
-//! Portage fidèle de la version .NET : pour un même couple (difficulté, numéro),
-//! les deux versions produisent exactement le même niveau (voir `selftest`).
+//! Un couple (difficulté, numéro) donne toujours exactement le même niveau : les parties
+//! sauvegardées et les records en dépendent. `selftest` en écrit des empreintes, à comparer à
+//! `scripts\reference`. Le générateur vient d'une première version en .NET, d'où `DotNetRandom`.
 
 use std::collections::HashSet;
 use std::fmt::Write as _;
@@ -682,7 +683,7 @@ fn tri(u: f64, v: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> 
 
 // ---------------------------------------------------------------------------------------------
 // Autotest : génère de nombreux niveaux, vérifie qu'ils se vident tous, et calcule une
-// empreinte comparable à celle de la version .NET.
+// empreinte, à comparer à celles de `scripts\reference` (`scripts\controles.ps1` le fait).
 // ---------------------------------------------------------------------------------------------
 
 fn fingerprint(print: &mut u64, level: &Level) {

@@ -1,4 +1,4 @@
-//! Petits sons synthétisés au démarrage (aucun fichier audio embarqué), identiques à la version .NET.
+//! Petits sons synthétisés au démarrage (aucun fichier audio embarqué).
 
 use std::f64::consts::PI;
 use std::sync::OnceLock;

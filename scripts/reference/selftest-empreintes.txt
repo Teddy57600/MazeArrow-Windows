@@ -1,0 +1,7 @@
+empreinte Progressive = F7094314598A869E
+empreinte Facile = C5CE25A1C9D30C25
+empreinte Moyen = 1839DEC13D044BF2
+empreinte Difficile = E64C0F9A9D26A2E0
+empreinte Expert = 2611BD25482E45DC
+empreinte Tutoriel = 967867EFE2CADAAE (8 flèches, 4 libres)
+empreinte Indices = BF04DB39F33F2DC0 (150 niveaux, 0 non vidés)

@@ -1,10 +1,9 @@
-# Génère l'icône multi-tailles de MazeArrow (16 à 256 px) dans MazeArrow\Assets\MazeArrow.ico
-# un aperçu PNG 256 px dans resultats\icone-256.png, et l'icône de fenêtre de la version Rust
-# dans MazeArrowRust\assets\icon-256.png.
+# Génère dans MazeArrowRust\assets l'icône multi-tailles de l'exécutable (MazeArrow.ico, 16 à 256 px)
+# et l'icône de fenêtre (icon-256.png), plus un aperçu PNG 256 px dans resultats\icone-256.png.
 Add-Type -AssemblyName System.Drawing
 
 $root = Split-Path $PSScriptRoot -Parent
-$assets = Join-Path $root 'MazeArrow\Assets'
+$assets = Join-Path $root 'MazeArrowRust\assets'
 $results = Join-Path $root 'resultats'
 New-Item -ItemType Directory -Force $assets, $results | Out-Null
 
@@ -75,7 +74,5 @@ $w.Flush()
 
 [System.IO.File]::WriteAllBytes((Join-Path $assets 'MazeArrow.ico'), $out.ToArray())
 [System.IO.File]::WriteAllBytes((Join-Path $results 'icone-256.png'), $images[-1])
-$rustAssets = Join-Path $root 'MazeArrowRust\assets'
-New-Item -ItemType Directory -Force $rustAssets | Out-Null
-[System.IO.File]::WriteAllBytes((Join-Path $rustAssets 'icon-256.png'), $images[-1])
+[System.IO.File]::WriteAllBytes((Join-Path $assets 'icon-256.png'), $images[-1])
 Write-Host "Icône écrite : $(Join-Path $assets 'MazeArrow.ico') ($($out.Length) octets)"

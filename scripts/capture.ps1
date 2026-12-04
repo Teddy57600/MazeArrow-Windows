@@ -1,6 +1,5 @@
 # Capture la fenêtre du jeu (déjà lancé) dans resultats\<Nom>.png
-#   -Processus MazeArrow (version .NET, par défaut) ou MazeArrowRust (version Rust)
-param([string]$Nom = 'capture', [string]$Processus = 'MazeArrow')
+param([string]$Nom = 'capture', [string]$Processus = 'MazeArrowRust')
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;

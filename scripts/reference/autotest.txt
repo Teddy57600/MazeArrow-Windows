@@ -1,0 +1,19 @@
+Tutoriel au premier lancement : étape 1 (attendu 1)
+Après une flèche libre : étape 2 (attendu 2)
+Après une flèche bloquée : étape 3 (attendu 3), vies=3 (attendu 3)
+Tutoriel passé : terminé=True, niveau 1 (attendu 1)
+Flèche bloquée : vies=2 (attendu 2), erreurs=1 (attendu 1)
+Annulation : vies=3 (attendu 3), erreurs=0 (attendu 0)
+Seconde annulation refusée : vies=2 (attendu 2), erreurs=1 (attendu 1)
+Meilleur indice : flèche 24, en libère 2, attendue par 5
+Indice trouvé : True
+Vue déplacée : indice visible = False (attendu False)
+Indice recentré : visible = True (attendu True)
+Flèche libre : restantes 27 -> 26
+Barre de progression : 3 %
+Victoire affichée : True, niveau suivant = 2, record du niveau 1 = 2 étoiles (attendu 2), débloqué = 2 (attendu 2)
+Écran des niveaux : True, 1 niveau terminé  ·  2 étoiles
+Niveau choisi dans la grille : 1 (attendu 1)
+Plus de vies affiché : True
+Annulation depuis la carte : vies=1 (attendu 1), carte fermée = True
+Parcours terminé sans exception.

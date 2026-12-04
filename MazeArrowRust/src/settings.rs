@@ -1,7 +1,6 @@
-//! Réglages et progression. Le fichier est le même que celui de la version .NET
-//! (%AppData%\MazeArrow\settings.json) : la progression est commune aux deux versions.
-//! Tout champ ajouté ici doit l'être aussi côté .NET, sinon il serait perdu au premier
-//! enregistrement par l'autre version.
+//! Réglages et progression, dans %AppData%\MazeArrow\settings.json (champs en PascalCase).
+//! L'ancienne version .NET (jusqu'à la 1.2.0) lit et écrit le même fichier, mais ignore, et
+//! donc efface, tout champ ajouté depuis.
 
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;

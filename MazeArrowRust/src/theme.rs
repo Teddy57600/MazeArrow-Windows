@@ -1,4 +1,4 @@
-//! Thèmes clair et sombre : mêmes couleurs que la version .NET.
+//! Thèmes clair et sombre.
 
 use eframe::egui::Color32;
 

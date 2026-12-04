@@ -1,5 +1,4 @@
 //! Plateau de jeu : dessin des flèches, animations, zoom, déplacement et clics.
-//! Mêmes proportions, mêmes durées et mêmes courbes d'animation que la version .NET.
 
 use crate::game::{Arrow, Level};
 use crate::theme::{Theme, mix};
