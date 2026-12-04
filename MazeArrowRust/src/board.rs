@@ -55,6 +55,8 @@ pub struct Board {
     /// Espace réservé en haut du plateau (bandeau du tutoriel).
     pub top_inset: f32,
     pub input_enabled: bool,
+    /// Faux pendant le parcours automatique : le curseur de la souris ne doit pas marquer les captures.
+    pub hover_enabled: bool,
     pub colored: bool,
 }
 
@@ -76,6 +78,7 @@ impl Board {
             coach: None,
             top_inset: 0.0,
             input_enabled: true,
+            hover_enabled: true,
             colored: true,
         }
     }
@@ -277,7 +280,7 @@ impl Board {
 
         let dragging = response.dragged();
         self.hover = match pointer {
-            Some(p) if self.input_enabled && !dragging => self.arrow_at_screen(level, p),
+            Some(p) if self.input_enabled && self.hover_enabled && !dragging => self.arrow_at_screen(level, p),
             _ => None,
         };
         if self.hover.is_some() {

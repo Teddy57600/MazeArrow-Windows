@@ -237,6 +237,7 @@ impl App {
             s: settings,
         };
         app.board.colored = app.s.colored;
+        app.board.hover_enabled = app.autotest.is_none();
         if app.s.tutorial_done {
             app.load_level(true);
         } else {
@@ -1141,6 +1142,16 @@ impl App {
         }
     }
 
+    /// Sort `percent` % des flèches du niveau en suivant l'indice, comme le ferait un joueur.
+    fn test_play_hints(&mut self, percent: usize, now: f64) {
+        for _ in 0..self.level.arrows.len() * percent / 100 {
+            let Some((id, _, _)) = self.level.best_hint() else { break };
+            if let Some(BoardEvent::Removed) = self.board.click(&mut self.level, id, now) {
+                self.on_removed(now);
+            }
+        }
+    }
+
     fn autotest_tick(&mut self, ctx: &egui::Context, now: f64) {
         let Some(mut t) = self.autotest.take() else { return };
         ctx.request_repaint();
@@ -1292,7 +1303,10 @@ impl App {
                 t.log.push(format!("Niveau choisi dans la grille : {} (attendu 1)", self.level_number));
                 self.s.levels[0] = 3;
                 self.load_level(false);
-                wait = 0.4;
+                // Captures du README : partie entamée (barre de progression) et indice affiché.
+                self.test_play_hints(14, now);
+                self.board.show_hint(&self.level, now);
+                wait = 1.1; // le temps que les flèches sorties aient quitté l'écran
             }
             25 => self.snap(ctx, &t, "7-silhouette-sombre"),
             26 => {
@@ -1300,7 +1314,8 @@ impl App {
                 self.s.difficulty = 4;
                 self.s.levels[4] = 6;
                 self.load_level(false);
-                wait = 0.4;
+                self.test_play_hints(20, now);
+                wait = 1.1;
             }
             27 => self.snap(ctx, &t, "8-expert-clair"),
             28 | 29 => {
