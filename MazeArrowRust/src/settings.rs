@@ -11,6 +11,8 @@ use std::path::PathBuf;
 pub struct SavedGame {
     pub gen_version: i32,
     pub difficulty: usize,
+    /// Rythme de la difficulté progressive avec lequel le niveau a été créé.
+    pub speed: usize,
     pub level: i32,
     pub removed: Vec<usize>,
     pub errors: i32,
@@ -48,6 +50,9 @@ pub struct Settings {
     pub sound: bool,
     pub colored: bool,
     pub difficulty: usize,
+    /// Rythme de la difficulté progressive (indice de `game::SPEED_NAMES`). Le niveau atteint est
+    /// commun aux trois rythmes ; les records sont tenus par rythme.
+    pub progress_speed: usize,
     /// Niveau en cours, par difficulté.
     pub levels: Vec<i32>,
     /// Plus haut niveau atteint, par difficulté : tous les niveaux jusqu'à celui-ci sont jouables.
@@ -55,7 +60,8 @@ pub struct Settings {
     pub total_stars: i32,
     pub current: Option<SavedGame>,
     pub tutorial_done: bool,
-    /// Meilleurs résultats, par clé « difficulté-niveau ».
+    /// Meilleurs résultats, par clé « difficulté-niveau » ; en difficulté progressive aux rythmes
+    /// normal et rapide, « 0n-niveau » et « 0r-niveau » (le rythme lent garde les clés d'origine).
     pub records: BTreeMap<String, LevelRecord>,
     pub window: Option<WindowPlacement>,
     /// Réduction de l'affichage choisie à la molette, gardée d'un niveau à l'autre (1 = taille normale).
@@ -75,6 +81,7 @@ impl Default for Settings {
             sound: true,
             colored: true,
             difficulty: 0,
+            progress_speed: crate::game::SPEED_NORMAL,
             levels: vec![1; 5],
             unlocked: vec![1; 5],
             total_stars: 0,
@@ -93,13 +100,27 @@ fn file_path() -> Option<PathBuf> {
     Some(PathBuf::from(std::env::var_os("APPDATA")?).join("MazeArrow").join("settings.json"))
 }
 
-pub fn record_key(difficulty: usize, level: i32) -> String {
-    format!("{difficulty}-{level}")
-}
-
 impl Settings {
+    /// Rythme qui s'applique à une difficulté : celui des options en progressif, aucun ailleurs.
+    pub fn speed_for(&self, difficulty: usize) -> usize {
+        if difficulty == 0 { self.progress_speed } else { 0 }
+    }
+
+    /// Début des clés de records d'une difficulté, au rythme en cours.
+    pub fn record_prefix(&self, difficulty: usize) -> String {
+        match self.speed_for(difficulty) {
+            0 => format!("{difficulty}-"),
+            1 => format!("{difficulty}n-"),
+            _ => format!("{difficulty}r-"),
+        }
+    }
+
+    pub fn record_key(&self, difficulty: usize, level: i32) -> String {
+        format!("{}{level}", self.record_prefix(difficulty))
+    }
+
     pub fn record(&self, difficulty: usize, level: i32) -> Option<&LevelRecord> {
-        self.records.get(&record_key(difficulty, level))
+        self.records.get(&self.record_key(difficulty, level))
     }
 
     pub fn load() -> Self {
@@ -119,6 +140,7 @@ impl Settings {
                     s.unlocked[i] = s.unlocked[i].max(s.levels[i]);
                 }
                 s.difficulty = s.difficulty.min(4);
+                s.progress_speed = s.progress_speed.min(2);
                 s.min_zoom = if s.min_zoom.is_finite() { s.min_zoom.clamp(0.25, 1.0) } else { 0.4 };
                 s.zoom = if s.zoom.is_finite() { s.zoom.clamp(s.min_zoom, 1.0) } else { 1.0 };
                 // Un joueur qui a déjà progressé (fichier d'une version antérieure) n'a pas besoin du tutoriel.

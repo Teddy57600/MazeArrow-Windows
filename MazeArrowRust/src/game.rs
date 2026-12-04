@@ -8,9 +8,15 @@ use std::collections::HashSet;
 use std::fmt::Write as _;
 
 /// À incrémenter si la génération change : les parties sauvegardées deviennent alors invalides.
-pub const GEN_VERSION: i32 = 1;
+pub const GEN_VERSION: i32 = 2;
 
 pub const DIFFICULTY_NAMES: [&str; 5] = ["Progressive", "Facile", "Moyen", "Difficile", "Expert"];
+
+/// Rythmes de la difficulté progressive : à quelle allure les niveaux grossissent avec leur numéro.
+/// Le rythme lent est la progression d'origine (jusqu'à la version 1.4.0), gardée telle quelle.
+pub const SPEED_NAMES: [&str; 3] = ["Lente", "Normale", "Rapide"];
+pub const SPEED_SLOW: usize = 0;
+pub const SPEED_NORMAL: usize = 1;
 
 #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
 pub struct Cell {
@@ -556,14 +562,40 @@ fn round(v: f64) -> i32 {
     v.round_ties_even() as i32
 }
 
-pub fn create_level(difficulty: usize, number: i32) -> Level {
+/// Nombre de cases d'une silhouette dessinée dans un carré de `side` cases de côté.
+fn shape_cells(shape: fn(f64, f64) -> bool, side: i32) -> i32 {
+    let at = |i: i32| (i as f64 + 0.5) / side as f64 * 2.0 - 1.0;
+    let mut count = 0;
+    for y in 0..side {
+        for x in 0..side {
+            if shape(at(x), at(y)) {
+                count += 1;
+            }
+        }
+    }
+    count
+}
+
+/// Côté maximal d'une silhouette : au-delà, les cases deviennent trop petites à l'écran.
+const MAX_SHAPE_SIDE: i32 = 44;
+
+/// `speed` (indice de `SPEED_NAMES`) ne joue que pour la difficulté progressive.
+pub fn create_level(difficulty: usize, number: i32, speed: usize) -> Level {
+    // Niveaux d'origine : les quatre difficultés fixes et le rythme lent, à ne pas modifier.
+    let legacy = difficulty != 0 || speed == SPEED_SLOW;
     let (mut h, min_len, max_len, tangle, label) = match difficulty {
         1 => (8, 2, 5, 0.2, "Facile"),
         2 => (13, 3, 8, 0.5, "Moyen"),
         3 => (19, 3, 12, 0.7, "Difficile"),
         4 => (27, 4, 16, 0.9, "Expert"),
         _ => {
-            let t = ((number - 1) as f64 / 80.0).min(1.0);
+            // Avancement de 0 (premier niveau) à 1 (taille maximale). Aux rythmes normal et
+            // rapide, la montée est forte au début puis plus douce : plafond aux niveaux 51 et 26.
+            let t = match speed {
+                SPEED_SLOW => ((number - 1) as f64 / 80.0).min(1.0),
+                SPEED_NORMAL => ((number - 1) as f64 / 50.0).min(1.0).powf(0.7),
+                _ => ((number - 1) as f64 / 25.0).min(1.0).powf(0.7),
+            };
             let label = if t < 0.2 {
                 "Facile"
             } else if t < 0.5 {
@@ -574,7 +606,7 @@ pub fn create_level(difficulty: usize, number: i32) -> Level {
                 "Expert"
             };
             (
-                7 + round(20.0 * t) + number % 2,
+                if legacy { 7 + round(20.0 * t) + number % 2 } else { 8 + round(20.0 * t) },
                 2 + (2.0 * t) as i32,
                 4 + (12.0 * t) as i32,
                 0.2 + 0.7 * t,
@@ -591,7 +623,17 @@ pub fn create_level(difficulty: usize, number: i32) -> Level {
         shape = Some(s.1);
         shape_name = s.0;
         // Une silhouette n'est lisible qu'avec assez de cases.
-        h = 15.max(round(h as f64 * 1.3) + 2);
+        if legacy {
+            h = 15.max(round(h as f64 * 1.3) + 2);
+        } else {
+            // Autant de cases que le rectangle de même rang : la difficulté ne recule pas sur
+            // les silhouettes creuses (étoile, lune).
+            let target = w * h;
+            h = 15;
+            while h < MAX_SHAPE_SIDE && shape_cells(s.1, h) < target {
+                h += 1;
+            }
+        }
         w = h;
     }
 
@@ -708,17 +750,29 @@ fn fingerprint(print: &mut u64, level: &Level) {
     }
 }
 
+/// Jeux de niveaux contrôlés : (nom, difficulté, rythme). Les cinq premiers sont les niveaux
+/// d'origine, dont les empreintes ne doivent pas changer.
+const SELFTEST_SETS: [(&str, usize, usize); 7] = [
+    ("Progressive lente", 0, 0),
+    ("Facile", 1, 0),
+    ("Moyen", 2, 0),
+    ("Difficile", 3, 0),
+    ("Expert", 4, 0),
+    ("Progressive normale", 0, 1),
+    ("Progressive rapide", 0, 2),
+];
+
 pub fn selftest() -> String {
     let mut out = String::new();
     let mut failures = 0;
-    for diff in 0..=4usize {
+    for (name, diff, speed) in SELFTEST_SETS {
         let count = 150;
         let mut unsolved = 0;
         let (mut fill, mut arrows, mut free, mut ms) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
         let mut print: u64 = 14_695_981_039_346_656_037;
         for n in 1..=count {
             let start = std::time::Instant::now();
-            let mut level = create_level(diff, n);
+            let mut level = create_level(diff, n, speed);
             ms = ms.max(start.elapsed().as_secs_f64() * 1000.0);
             let cells = level.mask.iter().filter(|m| **m).count();
             let used = level.owner.iter().filter(|o| **o >= 0).count();
@@ -746,10 +800,10 @@ pub fn selftest() -> String {
         let c = count as f64;
         let _ = writeln!(
             out,
-            "{:<12} niveaux={} non résolus={} remplissage={:.1} % flèches/niveau={:.0} libres au départ={:.0} % génération max={:.0} ms",
-            DIFFICULTY_NAMES[diff], count, unsolved, fill / c * 100.0, arrows / c, free / c * 100.0, ms
+            "{:<19} niveaux={} non résolus={} remplissage={:.1} % flèches/niveau={:.0} libres au départ={:.0} % génération max={:.0} ms",
+            name, count, unsolved, fill / c * 100.0, arrows / c, free / c * 100.0, ms
         );
-        let _ = writeln!(out, "  empreinte {} = {:016X}", DIFFICULTY_NAMES[diff], print);
+        let _ = writeln!(out, "  empreinte {} = {:016X}", name, print);
     }
     let tutorial = create_tutorial();
     let mut print: u64 = 14_695_981_039_346_656_037;
@@ -758,31 +812,34 @@ pub fn selftest() -> String {
     let _ = writeln!(out, "  empreinte Tutoriel = {:016X} ({} flèches, {} libres)", print, tutorial.arrows.len(), free);
 
     // Indices : chaque niveau est vidé en ne suivant que l'indice proposé.
-    let mut print: u64 = 14_695_981_039_346_656_037;
-    let mut mix = |v: i32| {
-        for b in v.to_le_bytes() {
-            print ^= b as u64;
-            print = print.wrapping_mul(1_099_511_628_211);
-        }
-    };
-    let (mut hint_levels, mut hint_failures) = (0, 0);
-    for diff in 0..=4usize {
-        for n in 1..=30 {
-            let mut level = create_level(diff, n);
-            while let Some((id, frees, awaited)) = level.best_hint() {
-                mix(id as i32);
-                mix(frees);
-                mix(awaited);
-                level.remove(id);
+    // Deux empreintes : les niveaux d'origine, puis les rythmes ajoutés en 1.5.0.
+    for (title, sets) in [("Indices", &SELFTEST_SETS[..5]), ("Indices des rythmes", &SELFTEST_SETS[5..])] {
+        let mut print: u64 = 14_695_981_039_346_656_037;
+        let mut mix = |v: i32| {
+            for b in v.to_le_bytes() {
+                print ^= b as u64;
+                print = print.wrapping_mul(1_099_511_628_211);
             }
-            hint_levels += 1;
-            if level.remaining() > 0 {
-                hint_failures += 1;
+        };
+        let (mut hint_levels, mut hint_failures) = (0, 0);
+        for &(_, diff, speed) in sets {
+            for n in 1..=30 {
+                let mut level = create_level(diff, n, speed);
+                while let Some((id, frees, awaited)) = level.best_hint() {
+                    mix(id as i32);
+                    mix(frees);
+                    mix(awaited);
+                    level.remove(id);
+                }
+                hint_levels += 1;
+                if level.remaining() > 0 {
+                    hint_failures += 1;
+                }
             }
         }
+        failures += hint_failures;
+        let _ = writeln!(out, "  empreinte {} = {:016X} ({} niveaux, {} non vidés)", title, print, hint_levels, hint_failures);
     }
-    failures += hint_failures;
-    let _ = writeln!(out, "  empreinte Indices = {:016X} ({} niveaux, {} non vidés)", print, hint_levels, hint_failures);
     if failures == 0 {
         out.push_str("OK : tous les niveaux sont résolubles.\n");
     } else {

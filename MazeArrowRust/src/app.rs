@@ -4,7 +4,7 @@
 use crate::board::{Board, BoardEvent};
 use crate::confetti::Confetti;
 use crate::game::{self, Level};
-use crate::settings::{LevelRecord, SavedGame, Settings, WindowPlacement, record_key};
+use crate::settings::{LevelRecord, SavedGame, Settings, WindowPlacement};
 use crate::sounds;
 use crate::theme::{Theme, mix};
 use eframe::egui::{
@@ -102,6 +102,7 @@ enum Action {
     SetDark(bool),
     SetZen(bool),
     SetDifficulty(usize),
+    SetSpeed(usize),
     PrevLevel,
     SkipLevel,
     SetColored(bool),
@@ -214,7 +215,7 @@ impl App {
         let window = settings.window.clone();
         let mut app = Self {
             theme: Theme::new(settings.dark),
-            level: game::create_level(0, 1),
+            level: game::create_level(0, 1, 0),
             level_number: 1,
             board: Board::new(),
             lives: 3,
@@ -285,7 +286,8 @@ impl App {
         let diff = self.s.difficulty;
         let number = self.s.levels[diff];
         self.s.unlocked[diff] = self.s.unlocked[diff].max(number);
-        self.level = game::create_level(diff, number);
+        let speed = self.s.speed_for(diff);
+        self.level = game::create_level(diff, number, speed);
         self.level_number = number;
         self.lives = 3;
         self.errors = 0;
@@ -298,6 +300,7 @@ impl App {
             if restore
                 && saved.gen_version == game::GEN_VERSION
                 && saved.difficulty == diff
+                && saved.speed == speed
                 && saved.level == number
                 && (self.s.zen || saved.lives > 0)
             {
@@ -312,7 +315,7 @@ impl App {
                     self.undo_used = saved.undo_used;
                     base = saved.elapsed;
                 } else {
-                    self.level = game::create_level(diff, number);
+                    self.level = game::create_level(diff, number, speed);
                 }
             }
         }
@@ -410,7 +413,7 @@ impl App {
             Some(r) => LevelRecord { stars: r.stars.max(stars), time: r.time.min(elapsed) },
             None => LevelRecord { stars, time: elapsed },
         };
-        self.s.records.insert(record_key(diff, number), record);
+        self.s.records.insert(self.s.record_key(diff, number), record);
         self.s.current = None;
         self.s.save();
 
@@ -462,6 +465,7 @@ impl App {
             self.s.current = (!removed.is_empty() || self.errors > 0).then(|| SavedGame {
                 gen_version: game::GEN_VERSION,
                 difficulty: self.s.difficulty,
+                speed: self.s.speed_for(self.s.difficulty),
                 level: self.level_number,
                 removed,
                 errors: self.errors,
@@ -598,6 +602,15 @@ impl App {
                 if diff != self.s.difficulty {
                     self.s.difficulty = diff;
                     self.reload_from_options();
+                }
+            }
+            Action::SetSpeed(speed) => {
+                if speed != self.s.progress_speed {
+                    self.s.progress_speed = speed;
+                    // Le niveau en cours n'est recréé que s'il dépend du rythme.
+                    if self.s.difficulty == 0 {
+                        self.reload_from_options();
+                    }
                 }
             }
             Action::PrevLevel => {
@@ -777,7 +790,12 @@ impl App {
         let sub_text = if self.tutorial > 0 {
             "Trois étapes pour apprendre les règles".to_owned()
         } else if self.s.difficulty == 0 {
-            format!("{}  ·  {}  ·  difficulté progressive", self.level.difficulty_name, self.level.shape_name)
+            format!(
+                "{}  ·  {}  ·  progression {}",
+                self.level.difficulty_name,
+                self.level.shape_name,
+                game::SPEED_NAMES[self.s.progress_speed].to_lowercase()
+            )
         } else {
             format!("{}  ·  {}", self.level.difficulty_name, self.level.shape_name)
         };
@@ -985,43 +1003,54 @@ impl App {
             ui.set_width(452.0);
             label(ui, "Options", semibold(24.0), th.text);
 
-            section(ui, th, "THÈME");
-            if let Some(i) = segments(ui, th, &[("Clair", !s.dark), ("Sombre", s.dark)]) {
-                actions.push(Action::SetDark(i == 1));
-            }
-            section(ui, th, "FLÈCHE BLOQUÉE");
-            if let Some(i) = segments(ui, th, &[("3 vies par niveau", !s.zen), ("Zen, sans vies", s.zen)]) {
-                actions.push(Action::SetZen(i == 1));
-            }
-            section(ui, th, "DIFFICULTÉ");
-            if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
-                actions.push(Action::SetDifficulty(i));
-            }
-            section(ui, th, "NIVEAU");
-            ui.horizontal(|ui| {
-                if pill(ui, th, Pill::Normal, None, "◀  Précédent").clicked() {
-                    actions.push(Action::PrevLevel);
+            // Les réglages défilent quand la fenêtre est trop basse pour la carte entière
+            // (hauteur minimale de la fenêtre : 640) ; le titre et le pied restent en place.
+            let room = (ctx.content_rect().height() - 164.0).max(200.0);
+            egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
+                section(ui, th, "THÈME");
+                if let Some(i) = segments(ui, th, &[("Clair", !s.dark), ("Sombre", s.dark)]) {
+                    actions.push(Action::SetDark(i == 1));
                 }
-                ui.add_space(16.0);
-                label(ui, &format!("Niveau {}", s.levels[s.difficulty]), semibold(15.0), th.text);
-                ui.add_space(16.0);
-                if pill(ui, th, Pill::Normal, None, "Suivant  ▶").clicked() {
-                    actions.push(Action::SkipLevel);
+                section(ui, th, "FLÈCHE BLOQUÉE");
+                if let Some(i) = segments(ui, th, &[("3 vies par niveau", !s.zen), ("Zen, sans vies", s.zen)]) {
+                    actions.push(Action::SetZen(i == 1));
+                }
+                section(ui, th, "DIFFICULTÉ");
+                if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
+                    actions.push(Action::SetDifficulty(i));
+                }
+                section(ui, th, "RYTHME DE LA DIFFICULTÉ PROGRESSIVE");
+                let speeds: Vec<(&str, bool)> =
+                    game::SPEED_NAMES.iter().enumerate().map(|(i, n)| (*n, i == s.progress_speed)).collect();
+                if let Some(i) = segments(ui, th, &speeds) {
+                    actions.push(Action::SetSpeed(i));
+                }
+                section(ui, th, "NIVEAU");
+                ui.horizontal(|ui| {
+                    if pill(ui, th, Pill::Normal, None, "◀  Précédent").clicked() {
+                        actions.push(Action::PrevLevel);
+                    }
+                    ui.add_space(16.0);
+                    label(ui, &format!("Niveau {}", s.levels[s.difficulty]), semibold(15.0), th.text);
+                    ui.add_space(16.0);
+                    if pill(ui, th, Pill::Normal, None, "Suivant  ▶").clicked() {
+                        actions.push(Action::SkipLevel);
+                    }
+                });
+                section(ui, th, "AFFICHAGE ET SON");
+                if let Some(i) = segments(ui, th, &[("Flèches colorées", s.colored), ("Une seule couleur", !s.colored)]) {
+                    actions.push(Action::SetColored(i == 0));
+                }
+                if let Some(i) = segments(ui, th, &[("Sons activés", s.sound), ("Sons coupés", !s.sound)]) {
+                    actions.push(Action::SetSound(i == 0));
+                }
+                section(ui, th, "ZOOM ARRIÈRE MAXIMAL (MOLETTE)");
+                let current = MIN_ZOOMS.iter().position(|(_, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
+                let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (n, _))| (*n, current == Some(i))).collect();
+                if let Some(i) = segments(ui, th, &items) {
+                    actions.push(Action::SetMinZoom(MIN_ZOOMS[i].1));
                 }
             });
-            section(ui, th, "AFFICHAGE ET SON");
-            if let Some(i) = segments(ui, th, &[("Flèches colorées", s.colored), ("Une seule couleur", !s.colored)]) {
-                actions.push(Action::SetColored(i == 0));
-            }
-            if let Some(i) = segments(ui, th, &[("Sons activés", s.sound), ("Sons coupés", !s.sound)]) {
-                actions.push(Action::SetSound(i == 0));
-            }
-            section(ui, th, "ZOOM ARRIÈRE MAXIMAL (MOLETTE)");
-            let current = MIN_ZOOMS.iter().position(|(_, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
-            let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (n, _))| (*n, current == Some(i))).collect();
-            if let Some(i) = segments(ui, th, &items) {
-                actions.push(Action::SetMinZoom(MIN_ZOOMS[i].1));
-            }
             ui.add_space(14.0);
             let footer = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if pill(ui, th, Pill::Primary, None, "Fermer").clicked() {
@@ -1046,7 +1075,7 @@ impl App {
     }
 
     fn levels_summary(&self) -> String {
-        let prefix = format!("{}-", self.levels_diff);
+        let prefix = self.s.record_prefix(self.levels_diff);
         let records: Vec<&LevelRecord> =
             self.s.records.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, r)| r).collect();
         let stars: i32 = records.iter().map(|r| r.stars).sum();
@@ -1374,6 +1403,18 @@ impl App {
             25 => self.snap(ctx, &t, "7-silhouette-sombre"),
             26 => {
                 self.apply(Action::SetDark(false), ctx, now);
+                // Rythme de la difficulté progressive : un même numéro donne un niveau plus gros
+                // quand le rythme monte, et le rythme lent reste celui d'origine (24 flèches).
+                self.s.levels[0] = 12;
+                let mut sizes = Vec::new();
+                for speed in [0, 2, 1] {
+                    self.apply(Action::SetSpeed(speed), ctx, now);
+                    sizes.push(self.level.arrows.len());
+                }
+                t.log.push(format!(
+                    "Niveau 12 selon le rythme : lent {} flèches (attendu 24), normal {}, rapide {}",
+                    sizes[0], sizes[2], sizes[1]
+                ));
                 self.s.difficulty = 4;
                 self.s.levels[4] = 6;
                 self.load_level(false);

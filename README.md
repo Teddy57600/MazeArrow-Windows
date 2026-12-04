@@ -63,6 +63,10 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
   moon, mushroom, ring and more) instead of a rectangle.
 - **Five difficulty settings**: progressive (the default), easy, medium, hard and expert, each with
   its own progress.
+- **Three paces for the progressive difficulty**: slow, normal (the default) or fast. At the normal
+  pace the levels reach medium at level 7, hard at level 20 and expert at level 38; the fast pace
+  gets to expert at level 20, the slow one at level 65. The level reached is shared, and each pace
+  keeps its own best results.
 - **Two error modes**: three lives per level, or a zen mode with no lives.
 - **Unlimited, useful hints**: the hint points at the arrow that frees the most other arrows, and
   brings it back into view when the board is zoomed or panned away. A preview of any arrow's path
@@ -149,7 +153,7 @@ The executable accepts two hidden command-line switches.
 
 | Switch | What it does |
 |---|---|
-| `--selftest <report file>` | Generates 150 levels per difficulty, checks that every one can be cleared, and writes a fingerprint of the levels and of the hints. |
+| `--selftest <report file>` | Generates 150 levels per difficulty and per pace of the progressive difficulty, checks that every one can be cleared, and writes a fingerprint of the levels and of the hints. |
 | `--autotest <folder>` | Runs a scripted tour of the real interface (tutorial, blocked arrow, undo, hint, options, dark theme, win, level selection, out of lives), saves screenshots and writes a log. It does not read or change the saved settings. |
 
 `scripts\test-fenetre.ps1` checks on the real executable that the window comes back at the same
@@ -172,6 +176,13 @@ is accepted only if this graph stays free of cycles, so there is always at least
 can leave, and the level can always be cleared.
 
 The seed is derived from the difficulty and the level number, which makes each level reproducible.
+
+In the progressive difficulty, the board size, the arrow length and the difficulty label follow the
+level number, along a curve chosen by the pace set in the options. The normal and fast paces rise
+quickly at first and then more gently. A silhouette level gets as many cells as the rectangle of
+the same rank, so that hollow shapes such as the star are not easier than their neighbours. The
+slow pace is the original progression, left unchanged: its levels and best results are the ones
+of version 1.4.0 and earlier.
 
 ## Project layout
 
