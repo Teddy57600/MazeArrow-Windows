@@ -24,6 +24,8 @@ const PROGRESS_DURATION: f64 = 0.25;
 /// Étoiles de la carte de victoire : décalage entre deux étoiles et durée d'apparition, en secondes.
 const STAR_STAGGER: f32 = 0.22;
 const STAR_POP: f32 = 0.42;
+/// Limites proposées pour le zoom arrière (1 = pas de réduction).
+const MIN_ZOOMS: [(&str, f32); 4] = [("Aucun", 1.0), ("×0,6", 0.6), ("×0,4", 0.4), ("×0,25", 0.25)];
 
 const ICON_HEART: &str = "\u{EB52}";
 const ICON_STAR: &str = "\u{E735}";
@@ -104,6 +106,7 @@ enum Action {
     SkipLevel,
     SetColored(bool),
     SetSound(bool),
+    SetMinZoom(f32),
     OpenLevels,
     CloseLevels,
     LevelsDifficulty(usize),
@@ -248,6 +251,8 @@ impl App {
         };
         app.board.colored = app.s.colored;
         app.board.hover_enabled = app.autotest.is_none();
+        app.board.set_min_zoom(app.s.min_zoom as f32);
+        app.board.set_rest_zoom(app.s.zoom as f32);
         if app.s.tutorial_done {
             app.load_level(true);
         } else {
@@ -258,7 +263,18 @@ impl App {
 
     // ---------- Niveaux ----------
 
+    /// Retient la taille d'affichage si elle est réduite ou normale : elle sera reprise au niveau
+    /// suivant et au prochain lancement. Un agrandissement, lui, ne vaut que pour le niveau en cours.
+    fn remember_zoom(&mut self) {
+        let zoom = self.board.zoom();
+        if zoom <= 1.0 {
+            self.s.zoom = zoom as f64;
+            self.board.set_rest_zoom(zoom);
+        }
+    }
+
     fn load_level(&mut self, restore: bool) {
+        self.remember_zoom();
         if self.tutorial > 0 {
             self.s.tutorial_done = true; // quitter le tutoriel par un autre chemin le termine aussi
         }
@@ -440,6 +456,7 @@ impl App {
     }
 
     fn save_progress(&mut self) {
+        self.remember_zoom();
         if self.tutorial == 0 && !self.finished {
             let removed: Vec<usize> = self.level.arrows.iter().filter(|a| a.removed).map(|a| a.id).collect();
             self.s.current = (!removed.is_empty() || self.errors > 0).then(|| SavedGame {
@@ -465,6 +482,7 @@ impl App {
     // ---------- Tutoriel ----------
 
     fn start_tutorial(&mut self) {
+        self.remember_zoom();
         self.card = Card::None;
         self.pending_card = None;
         self.confetti = None;
@@ -570,6 +588,11 @@ impl App {
             Action::SetSound(on) => {
                 self.s.sound = on;
                 sounds::set_enabled(on);
+            }
+            Action::SetMinZoom(min) => {
+                self.s.min_zoom = min as f64;
+                self.s.zoom = self.s.zoom.max(min as f64);
+                self.board.set_min_zoom(min);
             }
             Action::SetDifficulty(diff) => {
                 if diff != self.s.difficulty {
@@ -993,6 +1016,12 @@ impl App {
             if let Some(i) = segments(ui, th, &[("Sons activés", s.sound), ("Sons coupés", !s.sound)]) {
                 actions.push(Action::SetSound(i == 0));
             }
+            section(ui, th, "ZOOM ARRIÈRE MAXIMAL (MOLETTE)");
+            let current = MIN_ZOOMS.iter().position(|(_, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
+            let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (n, _))| (*n, current == Some(i))).collect();
+            if let Some(i) = segments(ui, th, &items) {
+                actions.push(Action::SetMinZoom(MIN_ZOOMS[i].1));
+            }
             ui.add_space(14.0);
             let footer = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if pill(ui, th, Pill::Primary, None, "Fermer").clicked() {
@@ -1270,6 +1299,18 @@ impl App {
             }
             14 => {
                 self.board.reset_view();
+                // Zoom arrière : limite basse, arrêt à la taille normale, réduction gardée au niveau suivant.
+                let center = self.board.view_center();
+                self.board.wheel(&self.level, -20.0, center);
+                t.log.push(format!("Zoom arrière au maximum : ×{:.2} (attendu 0.40)", self.board.zoom()));
+                self.board.wheel(&self.level, 20.0, center);
+                t.log.push(format!("Retour par la molette : ×{:.2} (attendu 1.00, arrêt à la taille normale)", self.board.zoom()));
+                self.board.wheel(&self.level, -2.0, center);
+                self.remember_zoom();
+                self.board.set_level(&self.level);
+                t.log.push(format!("Réduction gardée au niveau suivant : ×{:.2} (attendu 0.72)", self.board.zoom()));
+                self.board.reset_view();
+                self.remember_zoom();
                 wait = 0.1;
             }
             15 => {

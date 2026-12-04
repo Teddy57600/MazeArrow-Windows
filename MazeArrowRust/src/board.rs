@@ -11,6 +11,7 @@ const LINE_WIDTH: f32 = 0.24; // en fraction de case
 const CORNER_RADIUS: f32 = 0.34;
 const VIEW_MARGIN: f32 = 24.0; // un peu moins que PAD : un plateau non déplacé est toujours « visible »
 const PAN_DURATION: f64 = 0.35;
+const MAX_ZOOM: f32 = 6.0;
 
 #[derive(Clone)]
 struct Vis {
@@ -39,6 +40,10 @@ pub struct Board {
     vis: Vec<Vis>,
     anims: Vec<Anim>,
     zoom: f32,
+    /// Limite basse du zoom arrière (1 = pas de réduction).
+    min_zoom: f32,
+    /// Réduction choisie par le joueur, reprise à chaque nouveau niveau (au plus 1).
+    rest_zoom: f32,
     pan: Vec2,
     scale: f32,
     origin: Pos2,
@@ -66,6 +71,8 @@ impl Board {
             vis: Vec::new(),
             anims: Vec::new(),
             zoom: 1.0,
+            min_zoom: 0.4,
+            rest_zoom: 1.0,
             pan: Vec2::ZERO,
             scale: 1.0,
             origin: Pos2::ZERO,
@@ -90,13 +97,63 @@ impl Board {
         self.hint = None;
         self.guide = None;
         self.coach = None;
+        // Un nouveau niveau reprend la réduction choisie par le joueur, jamais un agrandissement.
         self.reset_view();
+        self.zoom = self.rest_zoom.clamp(self.min_zoom, 1.0);
     }
 
+    /// Taille normale : le plateau remplit la fenêtre.
     pub fn reset_view(&mut self) {
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
         self.pan_anim = None;
+    }
+
+    /// Taille d'affichage : 1 = le plateau remplit la fenêtre, moins = réduit, plus = agrandi.
+    pub fn zoom(&self) -> f32 {
+        self.zoom
+    }
+
+    /// Réduction à reprendre à chaque nouveau niveau ; elle s'applique aussi tout de suite.
+    pub fn set_rest_zoom(&mut self, zoom: f32) {
+        self.rest_zoom = zoom.clamp(self.min_zoom, 1.0);
+        self.zoom = self.rest_zoom;
+    }
+
+    /// Limite basse du zoom arrière (1 = pas de réduction) ; la vue en cours s'y conforme.
+    pub fn set_min_zoom(&mut self, min: f32) {
+        self.min_zoom = min.clamp(0.1, 1.0);
+        self.rest_zoom = self.rest_zoom.max(self.min_zoom);
+        self.zoom = self.zoom.max(self.min_zoom);
+    }
+
+    /// Centre de la zone du plateau à l'écran.
+    pub fn view_center(&self) -> Pos2 {
+        self.view.center()
+    }
+
+    /// Molette tournée de `notches` crans (positif = agrandir), le curseur étant en `p`.
+    pub fn wheel(&mut self, level: &Level, notches: f32, p: Pos2) {
+        let rect = self.view;
+        self.pan_anim = None;
+        let wx = ((p.x - self.origin.x) / self.scale) as f64;
+        let wy = ((p.y - self.origin.y) / self.scale) as f64;
+        let old = self.zoom;
+        let mut zoom = (old * 1.18f32.powf(notches)).clamp(self.min_zoom, MAX_ZOOM);
+        // La taille normale est un cran franc : on s'y arrête en passant du réduit à l'agrandi.
+        if (old - 1.0) * (zoom - 1.0) < 0.0 || (zoom - 1.0).abs() < 0.001 {
+            zoom = 1.0;
+        }
+        self.zoom = zoom;
+        if zoom > 1.0 {
+            // Agrandi : le point sous le curseur ne bouge pas.
+            self.layout(rect, level);
+            self.pan += p - self.to_screen(wx, wy);
+        } else if zoom == 1.0 {
+            self.pan = Vec2::ZERO;
+        }
+        // Réduit : le plateau garde sa place, centré sauf si le joueur l'a déplacé.
+        self.layout(rect, level);
     }
 
     /// Met en évidence la flèche la plus utile à sortir (celle qui en libère le plus) et ramène la
@@ -135,7 +192,7 @@ impl Board {
 
     /// Pour le parcours automatique : impose un zoom et un décalage de la vue.
     pub fn set_view(&mut self, zoom: f32, pan: Vec2) {
-        self.zoom = zoom.clamp(1.0, 6.0);
+        self.zoom = zoom.clamp(self.min_zoom, MAX_ZOOM);
         self.pan = pan;
         self.pan_anim = None;
     }
@@ -255,18 +312,7 @@ impl Board {
                     .sum()
             });
             if notches != 0.0 {
-                self.pan_anim = None;
-                let wx = ((p.x - self.origin.x) / self.scale) as f64;
-                let wy = ((p.y - self.origin.y) / self.scale) as f64;
-                self.zoom = (self.zoom * 1.18f32.powf(notches)).clamp(1.0, 6.0);
-                if self.zoom <= 1.001 {
-                    self.zoom = 1.0;
-                    self.pan = Vec2::ZERO;
-                } else {
-                    self.layout(rect, level);
-                    self.pan += p - self.to_screen(wx, wy);
-                }
-                self.layout(rect, level);
+                self.wheel(level, notches, p);
             }
         }
         if ui.input(|i| i.pointer.primary_pressed()) && response.contains_pointer() {

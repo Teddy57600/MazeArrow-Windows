@@ -40,7 +40,7 @@ fn main() -> eframe::Result {
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).unwrap_or_default();
     let mut viewport = egui::ViewportBuilder::default()
         .with_title(app::TITLE)
-        .with_min_inner_size([954.0, 561.0])
+        .with_min_inner_size([954.0, 640.0])
         .with_icon(icon);
 
     // Fenêtre telle qu'elle était à la dernière fermeture (taille, position, agrandie, plein écran).

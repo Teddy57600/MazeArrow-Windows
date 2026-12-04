@@ -9,6 +9,9 @@ Meilleur indice : flèche 24, en libère 2, attendue par 5
 Indice trouvé : True
 Vue déplacée : indice visible = False (attendu False)
 Indice recentré : visible = True (attendu True)
+Zoom arrière au maximum : ×0.40 (attendu 0.40)
+Retour par la molette : ×1.00 (attendu 1.00, arrêt à la taille normale)
+Réduction gardée au niveau suivant : ×0.72 (attendu 0.72)
 Flèche libre : restantes 27 -> 26
 Barre de progression : 3 %
 Victoire affichée : True, niveau suivant = 2, record du niveau 1 = 2 étoiles (attendu 2), débloqué = 2 (attendu 2)

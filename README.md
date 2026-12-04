@@ -69,7 +69,9 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
   is also shown while the right mouse button is held.
 - **Level progress bar** under the top bar: it fills up as the arrows leave the board.
 - **Light and dark themes**, with coloured or single-colour arrows.
-- **Zoom and pan** for large boards.
+- **Zoom in, zoom out and pan**: the mouse wheel enlarges a large board or shrinks the display.
+  A reduced size is kept for the next levels and the next launch; how far the display can shrink
+  is set in the options.
 - **Stars and time** at the end of each level, based on the number of mistakes.
 - **Victory animation**: a burst of confetti when the board is cleared, and stars that light up
   one by one.
@@ -97,9 +99,9 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 |---|---|
 | Send an arrow out | Left click on the arrow |
 | Preview an arrow's path | Hold the right mouse button on the arrow |
-| Zoom | Mouse wheel |
+| Zoom in or out | Mouse wheel |
 | Pan | Drag with the left mouse button |
-| Reset the view | `0` or `Home` |
+| Back to the normal size | `0` or `Home` |
 | Hint (the arrow that frees the most others) | `H` |
 | Undo the last mistake (once per level) | `Ctrl+Z` |
 | Restart the level | `R` |

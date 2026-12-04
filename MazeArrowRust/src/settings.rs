@@ -58,6 +58,10 @@ pub struct Settings {
     /// Meilleurs résultats, par clé « difficulté-niveau ».
     pub records: BTreeMap<String, LevelRecord>,
     pub window: Option<WindowPlacement>,
+    /// Réduction de l'affichage choisie à la molette, gardée d'un niveau à l'autre (1 = taille normale).
+    pub zoom: f64,
+    /// Limite basse du zoom arrière, réglable dans les options (1 = pas de réduction).
+    pub min_zoom: f64,
     /// Vrai pendant l'autotest : rien n'est lu ni écrit sur le disque.
     #[serde(skip)]
     pub read_only: bool,
@@ -78,6 +82,8 @@ impl Default for Settings {
             tutorial_done: false,
             records: BTreeMap::new(),
             window: None,
+            zoom: 1.0,
+            min_zoom: 0.4,
             read_only: false,
         }
     }
@@ -113,6 +119,8 @@ impl Settings {
                     s.unlocked[i] = s.unlocked[i].max(s.levels[i]);
                 }
                 s.difficulty = s.difficulty.min(4);
+                s.min_zoom = if s.min_zoom.is_finite() { s.min_zoom.clamp(0.25, 1.0) } else { 0.4 };
+                s.zoom = if s.zoom.is_finite() { s.zoom.clamp(s.min_zoom, 1.0) } else { 1.0 };
                 // Un joueur qui a déjà progressé (fichier d'une version antérieure) n'a pas besoin du tutoriel.
                 if !s.tutorial_done && (s.total_stars > 0 || s.unlocked.iter().any(|&l| l > 1)) {
                     s.tutorial_done = true;
