@@ -1,0 +1,70 @@
+using System.Diagnostics;
+using System.Text;
+
+namespace MazeArrow.Game;
+
+/// <summary>Génère de nombreux niveaux et vérifie qu'ils se vident tous entièrement.</summary>
+public static class SelfTest
+{
+    public static string Run()
+    {
+        var sb = new StringBuilder();
+        int failures = 0;
+        for (int diff = 0; diff <= 4; diff++)
+        {
+            double fill = 0, arrows = 0, free = 0, ms = 0;
+            int count = 150, unsolved = 0;
+            ulong print = 14695981039346656037UL; // FNV-1a 64 bits, comparée à celle de la version Rust
+            void Mix(int v)
+            {
+                for (int b = 0; b < 4; b++)
+                {
+                    print ^= (byte)(v >> (8 * b));
+                    print *= 1099511628211UL;
+                }
+            }
+            for (int n = 1; n <= count; n++)
+            {
+                var sw = Stopwatch.StartNew();
+                var level = LevelFactory.Create(diff, n);
+                ms = Math.Max(ms, sw.Elapsed.TotalMilliseconds);
+                int cells = 0, used = 0;
+                for (int y = 0; y < level.Height; y++)
+                    for (int x = 0; x < level.Width; x++)
+                    {
+                        if (level.Mask[x, y]) cells++;
+                        if (level.Owner[x, y] >= 0) used++;
+                    }
+                fill += (double)used / cells;
+                Mix(level.Width); Mix(level.Height); Mix(level.Arrows.Count);
+                foreach (var a in level.Arrows)
+                {
+                    Mix(a.Dx); Mix(a.Dy); Mix(a.ColorIndex); Mix(a.Cells.Length);
+                    foreach (var c in a.Cells) { Mix(c.X); Mix(c.Y); }
+                }
+                arrows += level.Arrows.Count;
+                free += level.Arrows.Count(a => level.FirstBlocker(a, out _) == null) / (double)level.Arrows.Count;
+
+                bool progress = true;
+                while (progress)
+                {
+                    progress = false;
+                    foreach (var a in level.Arrows)
+                        if (!a.Removed && level.FirstBlocker(a, out _) == null)
+                        {
+                            level.Remove(a);
+                            progress = true;
+                        }
+                }
+                if (level.Remaining > 0) unsolved++;
+            }
+            failures += unsolved;
+            sb.AppendLine($"{LevelFactory.DifficultyNames[diff],-12} niveaux={count} non résolus={unsolved} " +
+                          $"remplissage={fill / count:P1} flèches/niveau={arrows / count:F0} " +
+                          $"libres au départ={free / count:P0} génération max={ms:F0} ms");
+            sb.AppendLine($"  empreinte {LevelFactory.DifficultyNames[diff]} = {print:X16}");
+        }
+        sb.AppendLine(failures == 0 ? "OK : tous les niveaux sont résolubles." : $"ÉCHEC : {failures} niveaux non résolubles.");
+        return sb.ToString();
+    }
+}
