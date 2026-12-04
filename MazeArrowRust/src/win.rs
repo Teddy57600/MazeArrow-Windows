@@ -8,6 +8,7 @@ unsafe extern "system" {
     fn IsIconic(hwnd: isize) -> i32;
     fn ShowWindow(hwnd: isize, cmd: i32) -> i32;
     fn SetForegroundWindow(hwnd: isize) -> i32;
+    fn GetSystemMetrics(index: i32) -> i32;
 }
 
 #[link(name = "kernel32")]
@@ -57,6 +58,18 @@ pub fn single_instance(title: &str) -> bool {
             SetForegroundWindow(hwnd);
         }
         false
+    }
+}
+
+/// Rectangle couvrant tous les écrans : (gauche, haut, largeur, hauteur).
+pub fn virtual_screen() -> (f64, f64, f64, f64) {
+    unsafe {
+        (
+            GetSystemMetrics(76) as f64,
+            GetSystemMetrics(77) as f64,
+            GetSystemMetrics(78) as f64,
+            GetSystemMetrics(79) as f64,
+        )
     }
 }
 

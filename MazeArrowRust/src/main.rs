@@ -37,15 +37,34 @@ fn main() -> eframe::Result {
     };
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).unwrap_or_default();
-    let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_title(app::TITLE)
-            .with_inner_size([1164.0, 801.0])
-            .with_min_inner_size([804.0, 561.0])
-            .with_icon(icon),
-        centered: true,
-        ..Default::default()
-    };
+    let mut viewport = egui::ViewportBuilder::default()
+        .with_title(app::TITLE)
+        .with_min_inner_size([954.0, 561.0])
+        .with_icon(icon);
+
+    // Fenêtre telle qu'elle était à la dernière fermeture (taille, position, agrandie, plein écran).
+    let mut centered = true;
+    match &settings.window {
+        Some(w) if w.w >= 300.0 && w.h >= 200.0 => {
+            viewport = viewport.with_inner_size([w.w as f32, w.h as f32]);
+            let (left, top, width, height) = win::virtual_screen();
+            let visible = w.x + w.w - 100.0 >= left
+                && w.x + 100.0 <= left + width
+                && w.y >= top - 10.0
+                && w.y + 60.0 <= top + height;
+            if visible {
+                viewport = viewport.with_position([w.x as f32, w.y as f32]);
+                centered = false;
+            }
+            if w.maximized {
+                viewport = viewport.with_maximized(true);
+            }
+            // Le plein écran, lui, est rétabli par l'application une fois la fenêtre affichée.
+        }
+        _ => viewport = viewport.with_inner_size([1164.0, 801.0]),
+    }
+
+    let options = eframe::NativeOptions { viewport, centered, ..Default::default() };
     eframe::run_native(
         app::TITLE,
         options,

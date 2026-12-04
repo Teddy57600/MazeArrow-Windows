@@ -64,6 +64,15 @@ public static class LevelFactory
         return level;
     }
 
+    /// <summary>Petit niveau fixe du tutoriel (6 × 4 cases, 8 flèches dont 4 libres), identique dans les deux versions.</summary>
+    public static Level CreateTutorial()
+    {
+        var level = Generator.Generate(62, 6, 4, null, 2, 4, 0.5);
+        level.ShapeName = "Tutoriel";
+        level.DifficultyName = "Tutoriel";
+        return level;
+    }
+
     // --- Silhouettes : u, v dans [-1, 1], v vers le bas ---
 
     static bool Heart(double u, double v)

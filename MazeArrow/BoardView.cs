@@ -38,7 +38,8 @@ public sealed class BoardView : FrameworkElement
     double _zoom = 1, _scale = 1;
     Vector _pan;
     Point _origin;
-    Arrow? _hover, _hint, _guide;
+    Arrow? _hover, _hint, _guide, _coach;
+    double _topInset;
     double _hintUntil;
     bool _ticking, _down, _dragging;
     Point _downPos;
@@ -49,6 +50,9 @@ public sealed class BoardView : FrameworkElement
 
     public event Action<Arrow>? ArrowRemoved;
     public event Action<Arrow, Arrow>? ArrowBlocked;
+
+    /// <summary>Le joueur a demandé la trajectoire d'une flèche (clic droit).</summary>
+    public event Action<Arrow>? GuideShown;
 
     public BoardView()
     {
@@ -66,7 +70,7 @@ public sealed class BoardView : FrameworkElement
     {
         _level = level;
         _anims.Clear();
-        _hover = _hint = _guide = null;
+        _hover = _hint = _guide = _coach = null;
         _zoom = 1;
         _pan = default;
         _children.Clear();
@@ -89,6 +93,24 @@ public sealed class BoardView : FrameworkElement
     }
 
     public void Refresh() => RedrawAll();
+
+    /// <summary>Espace réservé en haut du plateau (bandeau du tutoriel).</summary>
+    public void SetTopInset(double inset)
+    {
+        if (_topInset == inset) return;
+        _topInset = inset;
+        Relayout();
+    }
+
+    /// <summary>Flèche désignée par le tutoriel : elle pulse tant qu'elle est désignée.</summary>
+    public void SetCoach(Arrow? arrow)
+    {
+        var old = _coach;
+        _coach = arrow;
+        if (_level == null) return;
+        if (old != null) DrawArrow(old);
+        if (arrow != null) StartTicking();
+    }
 
     /// <summary>Met en évidence une flèche qui peut sortir. Renvoie false s'il n'y en a pas.</summary>
     public bool ShowHint()
@@ -118,11 +140,11 @@ public sealed class BoardView : FrameworkElement
     void ComputeLayout()
     {
         if (_level == null) return;
-        double aw = Math.Max(50, ActualWidth - 2 * Pad), ah = Math.Max(50, ActualHeight - 2 * Pad);
+        double aw = Math.Max(50, ActualWidth - 2 * Pad), ah = Math.Max(50, ActualHeight - 2 * Pad - _topInset);
         _scale = Math.Min(aw / _level.Width, ah / _level.Height) * _zoom;
         _origin = new Point(
             ActualWidth / 2 - _level.Width * _scale / 2 + _pan.X,
-            ActualHeight / 2 - _level.Height * _scale / 2 + _pan.Y);
+            _topInset + (ActualHeight - _topInset) / 2 - _level.Height * _scale / 2 + _pan.Y);
     }
 
     void Relayout()
@@ -212,6 +234,7 @@ public sealed class BoardView : FrameworkElement
         bool flash = vs.FlashUntil > now;
         bool hint = a == _hint;
         bool hover = a == _hover && !a.Removed;
+        bool coach = a == _coach && !a.Removed;
         Brush brush = flash ? Theme.Error
             : hint ? Theme.Hint
             : Theme.Palette[Colored ? a.ColorIndex % Theme.Palette.Length : 0];
@@ -231,14 +254,15 @@ public sealed class BoardView : FrameworkElement
         head.Freeze();
 
         if (vs.Opacity < 1) dc.PushOpacity(Math.Max(0, vs.Opacity));
-        if (hover || hint)
+        if (hover || hint || coach)
         {
-            double pulse = hint ? 0.5 + 0.5 * Math.Sin(now * 9) : 1;
-            var glow = new Pen(hint ? Theme.Hint : brush, width * (2.2 + (hint ? pulse : 0)))
+            bool pulsing = hint || coach;
+            double pulse = pulsing ? 0.5 + 0.5 * Math.Sin(now * 9) : 1;
+            var glow = new Pen(hint ? Theme.Hint : coach ? Theme.Accent : brush, width * (2.2 + (pulsing ? pulse : 0)))
             {
                 StartLineCap = PenLineCap.Round, EndLineCap = PenLineCap.Round, LineJoin = PenLineJoin.Round,
             };
-            dc.PushOpacity(0.28);
+            dc.PushOpacity(coach && !hint ? 0.45 : 0.28);
             dc.DrawGeometry(null, glow, geo);
             dc.Pop();
         }
@@ -337,7 +361,14 @@ public sealed class BoardView : FrameworkElement
             DrawArrow(h);
         }
 
-        if (_anims.Count == 0 && !flashing && _hint == null) StopTicking();
+        if (_coach != null)
+        {
+            var c = _coach;
+            if (c.Removed) _coach = null;
+            DrawArrow(c);
+        }
+
+        if (_anims.Count == 0 && !flashing && _hint == null && _coach == null) StopTicking();
     }
 
     /// <summary>Même effet qu'un clic de souris sur la flèche.</summary>
@@ -427,6 +458,7 @@ public sealed class BoardView : FrameworkElement
         if (!InputEnabled) return;
         _guide = ArrowAtScreen(e.GetPosition(this));
         DrawOverlay();
+        if (_guide != null) GuideShown?.Invoke(_guide);
     }
 
     protected override void OnMouseRightButtonUp(MouseButtonEventArgs e)

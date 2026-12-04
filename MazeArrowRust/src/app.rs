@@ -1,13 +1,14 @@
-//! Fenêtre principale : barre du haut, plateau, cartes (victoire, échec, options), sauvegarde.
+//! Fenêtre principale : barre du haut, plateau, tutoriel, cartes (victoire, échec, options,
+//! niveaux), sauvegarde et mémorisation de la fenêtre.
 
 use crate::board::{Board, BoardEvent};
 use crate::game::{self, Level};
-use crate::settings::{SavedGame, Settings};
+use crate::settings::{LevelRecord, SavedGame, Settings, WindowPlacement, record_key};
 use crate::sounds;
-use crate::theme::Theme;
+use crate::theme::{Theme, mix};
 use eframe::egui::{
-    self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Key, Layout, Margin, Rect, Sense, UiBuilder,
-    Vec2, pos2, vec2,
+    self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Key, Layout, Margin, Rect, Sense, Stroke,
+    StrokeKind, UiBuilder, Vec2, pos2, vec2,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -17,11 +18,15 @@ use std::time::{Duration, Instant};
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TITLE: &str = concat!("MazeArrow (Rust) ", env!("CARGO_PKG_VERSION"));
 
+const PAGE_SIZE: i32 = 50;
+
 const ICON_HEART: &str = "\u{EB52}";
 const ICON_STAR: &str = "\u{E735}";
 const ICON_HINT: &str = "\u{EA80}";
 const ICON_RESTART: &str = "\u{E72C}";
 const ICON_OPTIONS: &str = "\u{E713}";
+const ICON_CHEVRON: &str = "\u{E70D}";
+const ICON_UNDO: &str = "\u{E7A7}";
 
 fn regular(size: f32) -> FontId {
     FontId::new(size, FontFamily::Proportional)
@@ -77,14 +82,16 @@ enum Card {
     Win,
     Fail,
     Options,
+    Levels,
 }
 
 enum Action {
     Hint,
     Restart,
+    NextLevel,
+    Undo,
     OpenOptions,
     CloseOptions,
-    NextLevel,
     SetDark(bool),
     SetZen(bool),
     SetDifficulty(usize),
@@ -92,6 +99,15 @@ enum Action {
     SkipLevel,
     SetColored(bool),
     SetSound(bool),
+    OpenLevels,
+    CloseLevels,
+    LevelsDifficulty(usize),
+    LevelsPage(i32),
+    PickLevel(i32),
+    SkipTutorial,
+    ReplayTutorial,
+    ToggleFullscreen,
+    ExitFullscreen,
 }
 
 struct Stopwatch {
@@ -116,10 +132,15 @@ impl Stopwatch {
         self.base = base;
         self.since = Some(Instant::now());
     }
+    fn reset(&mut self) {
+        self.base = 0.0;
+        self.since = None;
+    }
 }
 
-/// Parcours automatique de l'interface (`--autotest dossier`) : joue, ouvre les options, change
-/// de thème, termine un niveau et enregistre des captures, sans toucher aux réglages.
+/// Parcours automatique de l'interface (`--autotest dossier`) : suit le tutoriel, joue, annule une
+/// erreur, ouvre les options et l'écran des niveaux, change de thème, termine un niveau et
+/// enregistre des captures, sans toucher aux réglages.
 pub struct AutoTest {
     dir: PathBuf,
     step: u32,
@@ -143,6 +164,7 @@ pub struct App {
     lives: i32,
     errors: i32,
     combo: i32,
+    undo_used: bool,
     last_remove_at: f64,
     clock: Stopwatch,
     finished: bool,
@@ -150,6 +172,18 @@ pub struct App {
     pending_card: Option<(f64, Card)>,
     win_stars: i32,
     win_lines: [String; 2],
+    /// Étape du tutoriel : 0 = pas de tutoriel, 1 à 3 = étapes guidées, 4 = fin libre.
+    tutorial: u8,
+    tutorial_end_at: Option<f64>,
+    levels_diff: usize,
+    levels_page: i32,
+    fullscreen: bool,
+    /// Plein écran à rétablir au démarrage, une fois la fenêtre affichée.
+    start_fullscreen: bool,
+    was_maximized: bool,
+    maximized_now: bool,
+    fullscreen_changed_at: f64,
+    normal: Option<WindowPlacement>,
     was_focused: bool,
     theme_sent: Option<bool>,
     autotest: Option<AutoTest>,
@@ -159,6 +193,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, autotest: Option<AutoTest>) -> Self {
         install_fonts(&cc.egui_ctx);
         sounds::set_enabled(settings.sound);
+        let window = settings.window.clone();
         let mut app = Self {
             theme: Theme::new(settings.dark),
             level: game::create_level(0, 1),
@@ -167,6 +202,7 @@ impl App {
             lives: 3,
             errors: 0,
             combo: 0,
+            undo_used: false,
             last_remove_at: 0.0,
             clock: Stopwatch { base: 0.0, since: None },
             finished: false,
@@ -174,27 +210,50 @@ impl App {
             pending_card: None,
             win_stars: 0,
             win_lines: [String::new(), String::new()],
+            tutorial: 0,
+            tutorial_end_at: None,
+            levels_diff: 0,
+            levels_page: 0,
+            fullscreen: false,
+            start_fullscreen: window.as_ref().is_some_and(|w| w.fullscreen),
+            was_maximized: window.as_ref().is_some_and(|w| w.maximized),
+            maximized_now: false,
+            fullscreen_changed_at: -10.0,
+            normal: window,
             was_focused: true,
             theme_sent: None,
             autotest,
             s: settings,
         };
         app.board.colored = app.s.colored;
-        app.load_level(true);
+        if app.s.tutorial_done {
+            app.load_level(true);
+        } else {
+            app.start_tutorial();
+        }
         app
     }
 
     // ---------- Niveaux ----------
 
     fn load_level(&mut self, restore: bool) {
+        if self.tutorial > 0 {
+            self.s.tutorial_done = true; // quitter le tutoriel par un autre chemin le termine aussi
+        }
+        self.tutorial = 0;
+        self.tutorial_end_at = None;
+        self.board.top_inset = 0.0;
+
         let diff = self.s.difficulty;
         let number = self.s.levels[diff];
+        self.s.unlocked[diff] = self.s.unlocked[diff].max(number);
         self.level = game::create_level(diff, number);
         self.level_number = number;
         self.lives = 3;
         self.errors = 0;
         self.combo = 0;
         self.finished = false;
+        self.undo_used = false;
         let mut base = 0.0;
 
         if let Some(saved) = self.s.current.take() {
@@ -212,6 +271,7 @@ impl App {
                 if self.level.remaining() > 0 {
                     self.errors = saved.errors;
                     self.lives = saved.lives.clamp(1, 3);
+                    self.undo_used = saved.undo_used;
                     base = saved.elapsed;
                 } else {
                     self.level = game::create_level(diff, number);
@@ -226,26 +286,44 @@ impl App {
         self.clock.restart(base);
     }
 
-    fn on_removed(&mut self) {
-        let now = self.clock.elapsed();
-        self.combo = if now - self.last_remove_at < 1.6 { self.combo + 1 } else { 0 };
-        self.last_remove_at = now;
+    fn on_removed(&mut self, now: f64) {
+        if self.tutorial > 0 {
+            sounds::pop(0);
+            if self.level.remaining() == 0 {
+                self.tutorial_end_at = Some(now + 0.52);
+            } else if self.tutorial <= 2 {
+                self.set_tutorial_step(2);
+            } else if self.tutorial == 3 {
+                self.set_tutorial_step(4);
+            }
+            return;
+        }
+
+        let elapsed = self.clock.elapsed();
+        self.combo = if elapsed - self.last_remove_at < 1.6 { self.combo + 1 } else { 0 };
+        self.last_remove_at = elapsed;
         if self.level.remaining() == 0 {
-            self.win();
+            self.win(now);
         } else {
             sounds::pop(self.combo);
         }
     }
 
     fn on_blocked(&mut self, now: f64) {
-        self.errors += 1;
-        self.combo = 0;
         sounds::error();
-        if self.s.zen {
+        if self.tutorial > 0 {
+            if self.tutorial == 2 {
+                self.set_tutorial_step(3);
+            }
             return;
         }
-        self.lives -= 1;
-        if self.lives > 0 {
+
+        self.errors += 1;
+        self.combo = 0;
+        if !self.s.zen {
+            self.lives -= 1;
+        }
+        if self.s.zen || self.lives > 0 {
             return;
         }
         self.finished = true;
@@ -254,17 +332,24 @@ impl App {
         self.pending_card = Some((now + 0.45, Card::Fail));
     }
 
-    fn win(&mut self) {
+    fn win(&mut self, now: f64) {
         self.finished = true;
         self.clock.stop();
         self.board.input_enabled = false;
         sounds::win();
 
-        self.win_stars = if self.errors == 0 { 3 } else if self.errors <= 2 { 2 } else { 1 };
-        self.s.total_stars += self.win_stars;
-        let diff = self.s.difficulty;
-        let number = self.s.levels[diff];
+        let stars = if self.errors == 0 { 3 } else if self.errors <= 2 { 2 } else { 1 };
+        let (diff, number) = (self.s.difficulty, self.level_number);
+        let elapsed = self.clock.elapsed();
+        self.win_stars = stars;
+        self.s.total_stars += stars;
         self.s.levels[diff] = number + 1;
+        self.s.unlocked[diff] = self.s.unlocked[diff].max(number + 1);
+        let record = match self.s.record(diff, number) {
+            Some(r) => LevelRecord { stars: r.stars.max(stars), time: r.time.min(elapsed) },
+            None => LevelRecord { stars, time: elapsed },
+        };
+        self.s.records.insert(record_key(diff, number), record);
         self.s.current = None;
         self.s.save();
 
@@ -274,37 +359,139 @@ impl App {
             n => format!("{n} erreurs"),
         };
         self.win_lines = [
-            format!("Niveau {number} en {}, {err}", format_time(self.clock.elapsed())),
+            format!("Niveau {number} en {}, {err}", format_time(elapsed)),
             format!("{} étoiles au total", self.s.total_stars),
         ];
+        self.pending_card = Some((now + 0.52, Card::Win));
+    }
+
+    /// Annule la dernière erreur : la vie et l'étoile sont rendues. Une seule fois par niveau.
+    fn undo(&mut self) {
+        if self.tutorial > 0 || self.undo_used || self.errors == 0 {
+            return;
+        }
+        let failed = self.finished && self.level.remaining() > 0;
+        if self.finished && !failed {
+            return;
+        }
+        self.errors -= 1;
+        self.undo_used = true;
+        if !self.s.zen {
+            self.lives = (self.lives + 1).min(3);
+        }
+        if failed {
+            self.finished = false;
+            self.board.input_enabled = true;
+            self.card = Card::None;
+            self.pending_card = None;
+            self.clock.start();
+        }
+        sounds::pop(0);
+    }
+
+    fn undo_available(&self) -> bool {
+        self.tutorial == 0 && !self.undo_used && self.errors > 0 && !self.finished
     }
 
     fn save_progress(&mut self) {
-        if !self.finished {
+        if self.tutorial == 0 && !self.finished {
             let removed: Vec<usize> = self.level.arrows.iter().filter(|a| a.removed).map(|a| a.id).collect();
-            self.s.current = (!removed.is_empty()).then(|| SavedGame {
+            self.s.current = (!removed.is_empty() || self.errors > 0).then(|| SavedGame {
                 gen_version: game::GEN_VERSION,
                 difficulty: self.s.difficulty,
-                level: self.s.levels[self.s.difficulty],
+                level: self.level_number,
                 removed,
                 errors: self.errors,
                 lives: self.lives,
                 elapsed: self.clock.elapsed(),
+                undo_used: self.undo_used,
             });
         }
         self.s.save();
     }
 
+    fn resume_clock(&mut self) {
+        if !self.finished && self.tutorial == 0 {
+            self.clock.start();
+        }
+    }
+
+    // ---------- Tutoriel ----------
+
+    fn start_tutorial(&mut self) {
+        self.card = Card::None;
+        self.pending_card = None;
+        self.tutorial_end_at = None;
+        self.level = game::create_tutorial();
+        self.lives = 3;
+        self.errors = 0;
+        self.combo = 0;
+        self.finished = false;
+        self.undo_used = false;
+        self.clock.reset();
+        self.board.set_level(&self.level);
+        self.board.top_inset = 70.0;
+        self.board.input_enabled = true;
+        self.set_tutorial_step(1);
+    }
+
+    fn first(&self, free: bool) -> Option<usize> {
+        (0..self.level.arrows.len()).find(|&i| !self.level.arrows[i].removed && self.level.is_free(i) == free)
+    }
+
+    fn set_tutorial_step(&mut self, step: u8) {
+        let mut step = step;
+        let mut coach = None;
+        if step == 1 {
+            coach = self.first(true);
+        }
+        if step == 2 {
+            coach = self.first(false);
+            if coach.is_none() {
+                step = 3; // plus aucune flèche bloquée à montrer
+            }
+        }
+        self.tutorial = step;
+        self.board.coach = coach;
+    }
+
+    fn tutorial_text(&self) -> (String, &'static str) {
+        let chip = if self.tutorial <= 3 { format!("{} / 3", self.tutorial) } else { "Bravo".to_owned() };
+        let text = match self.tutorial {
+            1 => "Cliquez sur la flèche qui clignote : sa voie est libre, elle sort du plateau.",
+            2 => "Cette flèche-ci est bloquée par une autre. Cliquez-la pour voir ce qui se passe.",
+            3 => "Maintenez le clic droit sur une flèche pour voir sa trajectoire.",
+            _ => "À vous de jouer : videz le plateau !",
+        };
+        (chip, text)
+    }
+
+    fn finish_tutorial(&mut self) {
+        self.s.tutorial_done = true;
+        self.tutorial = 0;
+        self.board.coach = None;
+        self.s.save();
+        self.load_level(true);
+    }
+
     // ---------- Actions ----------
 
-    fn apply(&mut self, action: Action, now: f64) {
+    fn apply(&mut self, action: Action, ctx: &egui::Context, now: f64) {
         match action {
             Action::Hint => {
                 if !self.finished {
                     self.board.show_hint(&self.level, now);
                 }
             }
-            Action::Restart | Action::NextLevel => self.load_level(false),
+            Action::Restart => {
+                if self.tutorial > 0 {
+                    self.start_tutorial();
+                } else {
+                    self.load_level(false);
+                }
+            }
+            Action::NextLevel => self.load_level(false),
+            Action::Undo => self.undo(),
             Action::OpenOptions => {
                 if !self.finished {
                     self.card = Card::Options;
@@ -314,9 +501,7 @@ impl App {
             Action::CloseOptions => {
                 self.card = Card::None;
                 self.s.save();
-                if !self.finished {
-                    self.clock.start();
-                }
+                self.resume_clock();
             }
             Action::SetDark(dark) => {
                 if dark != self.s.dark {
@@ -356,6 +541,50 @@ impl App {
                 self.s.levels[diff] += 1;
                 self.reload_from_options();
             }
+            Action::OpenLevels => {
+                if self.card == Card::None && self.pending_card.is_none() {
+                    self.levels_diff = self.s.difficulty;
+                    self.levels_page = if self.tutorial > 0 { 0 } else { (self.level_number - 1) / PAGE_SIZE };
+                    self.card = Card::Levels;
+                    self.clock.stop();
+                }
+            }
+            Action::CloseLevels => {
+                self.card = Card::None;
+                self.resume_clock();
+            }
+            Action::LevelsDifficulty(diff) => {
+                if diff != self.levels_diff {
+                    self.levels_diff = diff;
+                    self.levels_page = (self.s.levels[diff] - 1) / PAGE_SIZE;
+                }
+            }
+            Action::LevelsPage(delta) => {
+                let page = self.levels_page + delta;
+                if page >= 0 && page * PAGE_SIZE + 1 <= self.s.unlocked[self.levels_diff] {
+                    self.levels_page = page;
+                }
+            }
+            Action::PickLevel(number) => {
+                if number <= self.s.unlocked[self.levels_diff] {
+                    self.s.difficulty = self.levels_diff;
+                    self.s.levels[self.levels_diff] = number;
+                    self.load_level(false);
+                }
+            }
+            Action::SkipTutorial => {
+                if self.tutorial > 0 {
+                    self.finish_tutorial();
+                }
+            }
+            Action::ReplayTutorial => {
+                if self.tutorial == 0 {
+                    self.save_progress(); // la partie en cours sera reprise après le tutoriel
+                }
+                self.start_tutorial();
+            }
+            Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen, now),
+            Action::ExitFullscreen => self.set_fullscreen(ctx, false, now),
         }
     }
 
@@ -366,25 +595,91 @@ impl App {
     }
 
     fn keys(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let options = self.card == Card::Options;
+        let panel = matches!(self.card, Card::Options | Card::Levels);
         let win = self.card == Card::Win;
         let fail = self.card == Card::Fail;
         ctx.input(|i| {
+            if i.key_pressed(Key::F11) {
+                actions.push(Action::ToggleFullscreen);
+            }
+            if i.key_pressed(Key::Escape) && self.card == Card::None && self.fullscreen {
+                actions.push(Action::ExitFullscreen);
+            }
+            if i.modifiers.ctrl && i.key_pressed(Key::Z) && !panel {
+                actions.push(Action::Undo);
+            }
             if (i.key_pressed(Key::Enter) || i.key_pressed(Key::Space)) && (win || fail) {
                 actions.push(Action::NextLevel);
             }
-            if i.key_pressed(Key::H) && !options && !self.finished {
+            if i.key_pressed(Key::H) && !panel && !self.finished {
                 actions.push(Action::Hint);
             }
-            if i.key_pressed(Key::R) && !options && !win {
+            if i.key_pressed(Key::R) && !panel && !win {
                 actions.push(Action::Restart);
             }
-            if i.key_pressed(Key::O) && !options && !self.finished {
+            if i.key_pressed(Key::O) && !panel && !self.finished {
                 actions.push(Action::OpenOptions);
             }
+            if i.key_pressed(Key::N) && !panel && !win && !fail {
+                actions.push(Action::OpenLevels);
+            }
         });
-        if !options && ctx.input(|i| i.key_pressed(Key::Num0) || i.key_pressed(Key::Home)) {
+        if !panel && ctx.input(|i| i.key_pressed(Key::Num0) || i.key_pressed(Key::Home)) {
             self.board.reset_view();
+        }
+    }
+
+    // ---------- Fenêtre : taille, position, plein écran ----------
+
+    fn set_fullscreen(&mut self, ctx: &egui::Context, on: bool, now: f64) {
+        if on == self.fullscreen {
+            return;
+        }
+        if on {
+            self.was_maximized = self.maximized_now;
+        }
+        self.fullscreen = on;
+        self.fullscreen_changed_at = now;
+        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(on));
+    }
+
+    /// Retient la position et la taille de la fenêtre tant qu'elle n'est ni agrandie ni en plein écran.
+    fn track_window(&mut self, ctx: &egui::Context, now: f64) {
+        let (inner, outer, maximized, fullscreen, minimized) = ctx.input(|i| {
+            let v = i.viewport();
+            (
+                v.inner_rect,
+                v.outer_rect,
+                v.maximized.unwrap_or(false),
+                v.fullscreen.unwrap_or(false),
+                v.minimized.unwrap_or(false),
+            )
+        });
+        if !self.fullscreen && !fullscreen {
+            self.maximized_now = maximized;
+        }
+        if self.fullscreen || fullscreen || maximized || minimized || now - self.fullscreen_changed_at < 1.0 {
+            return;
+        }
+        if let (Some(inner), Some(outer)) = (inner, outer) {
+            if inner.width() >= 300.0 && inner.height() >= 200.0 {
+                self.normal = Some(WindowPlacement {
+                    x: outer.min.x as f64,
+                    y: outer.min.y as f64,
+                    w: inner.width() as f64,
+                    h: inner.height() as f64,
+                    maximized: false,
+                    fullscreen: false,
+                });
+            }
+        }
+    }
+
+    fn save_window(&mut self) {
+        if let Some(mut n) = self.normal.clone() {
+            n.maximized = if self.fullscreen { self.was_maximized } else { self.maximized_now };
+            n.fullscreen = self.fullscreen;
+            self.s.window = Some(n);
         }
     }
 
@@ -398,39 +693,63 @@ impl App {
         let content = Rect::from_min_max(rect.min + vec2(22.0, 12.0), rect.max - vec2(22.0, 13.0));
         let layout = |text: &str, font: FontId, color: Color32| painter.layout_no_wrap(text.to_owned(), font, color);
 
-        // À gauche : niveau et sous-titre
-        let title = layout(&format!("Niveau {}", self.level_number), semibold(21.0), th.text);
-        let sub_text = if self.s.difficulty == 0 {
+        // À gauche : niveau (cliquable, ouvre la sélection) et sous-titre
+        let title_text = if self.tutorial > 0 { "Tutoriel".to_owned() } else { format!("Niveau {}", self.level_number) };
+        let title = layout(&title_text, semibold(21.0), th.text);
+        let sub_text = if self.tutorial > 0 {
+            "Trois étapes pour apprendre les règles".to_owned()
+        } else if self.s.difficulty == 0 {
             format!("{}  ·  {}  ·  difficulté progressive", self.level.difficulty_name, self.level.shape_name)
         } else {
             format!("{}  ·  {}", self.level.difficulty_name, self.level.shape_name)
         };
         let sub = layout(&sub_text, regular(12.5), th.subtext);
+        let chevron = layout(ICON_CHEVRON, icons(11.0), th.subtext);
         let top = content.center().y - (title.size().y + sub.size().y) / 2.0;
-        let title_h = title.size().y;
+        let title_size = title.size();
+        let title_rect = Rect::from_min_size(
+            pos2(content.left() - 8.0, top - 2.0),
+            vec2(title_size.x + 8.0 + chevron.size().x + 16.0, title_size.y + 4.0),
+        );
+        let title_response = ui
+            .interact(title_rect, ui.scope_id().with("titre"), Sense::click())
+            .on_hover_cursor(CursorIcon::PointingHand)
+            .on_hover_text("Choisir un niveau (N)");
+        if title_response.hovered() {
+            painter.rect_filled(title_rect, 8.0, th.button);
+        }
+        if title_response.clicked() {
+            actions.push(Action::OpenLevels);
+        }
         painter.galley(pos2(content.left(), top), title, th.text);
-        painter.galley(pos2(content.left(), top + title_h), sub, th.subtext);
+        painter.galley(
+            pos2(content.left() + title_size.x + 8.0, top + (title_size.y - chevron.size().y) / 2.0 + 2.0),
+            chevron,
+            th.subtext,
+        );
+        painter.galley(pos2(content.left(), top + title_size.y), sub, th.subtext);
 
         // Au centre : vies, flèches restantes, temps
+        let hearts = !self.s.zen && self.tutorial == 0;
         let remaining = layout(&self.level.remaining().to_string(), semibold(18.0), th.text);
         let remaining_label = layout("flèches", regular(11.0), th.subtext);
         let time = layout(&format_time(self.clock.elapsed()), semibold(18.0), th.text);
         let time_label = layout("temps", regular(11.0), th.subtext);
-        let zen = layout("Mode zen", regular(14.0), th.subtext);
+        let mode = layout(if self.tutorial > 0 { "Entraînement" } else { "Mode zen" }, regular(14.0), th.subtext);
         let heart_w = layout(ICON_HEART, icons(20.0), th.error).size().x + 4.0;
-        let first_w = if self.s.zen { zen.size().x } else { heart_w * 3.0 };
+        let first_w = if hearts { heart_w * 3.0 } else { mode.size().x };
         let rem_w = remaining.size().x.max(remaining_label.size().x);
         let time_w = time.size().x.max(time_label.size().x);
         let mut x = content.center().x - (first_w + 26.0 + rem_w + 26.0 + time_w) / 2.0;
         let cy = content.center().y;
 
-        if self.s.zen {
-            painter.galley(pos2(x, cy - zen.size().y / 2.0), zen, th.subtext);
-        } else {
+        if hearts {
             for i in 0..3 {
                 let color = if self.lives > i { th.error } else { th.button_hover };
                 painter.text(pos2(x + heart_w * (i as f32 + 0.5), cy), Align2::CENTER_CENTER, ICON_HEART, icons(20.0), color);
             }
+        } else {
+            painter.galley(pos2(x, cy - mode.size().y / 2.0), mode, th.subtext);
         }
         x += first_w + 26.0;
         let stack = |x: f32, w: f32, a: Arc<egui::Galley>, b: Arc<egui::Galley>| {
@@ -460,6 +779,39 @@ impl App {
                 .clicked()
             {
                 actions.push(Action::Hint);
+            }
+        });
+    }
+
+    /// Bandeau du tutoriel, centré en haut du plateau.
+    fn tutorial_banner(&self, ui: &mut egui::Ui, board_rect: Rect, actions: &mut Vec<Action>) {
+        let th = &self.theme;
+        let (chip_text, text) = self.tutorial_text();
+        let painter = ui.painter().clone();
+        let chip = painter.layout_no_wrap(chip_text, semibold(12.0), Color32::WHITE);
+        let body = painter.layout_no_wrap(text.to_owned(), regular(15.0), th.text);
+        let button = pill_size(ui, Pill::Normal, None, "Passer");
+        let chip_size = chip.size() + vec2(18.0, 6.0);
+        let width = 1.0 + 14.0 + chip_size.x + 12.0 + body.size().x + 14.0 + button.x + 14.0 + 1.0;
+        let height = 1.0 + 10.0 + button.y + 10.0 + 1.0;
+        let rect = Rect::from_min_size(pos2(board_rect.center().x - width / 2.0, board_rect.top() + 16.0), vec2(width, height));
+        // Le bandeau absorbe les clics pour qu'ils n'atteignent pas le plateau.
+        ui.interact(rect, ui.scope_id().with("bandeau"), Sense::click());
+        painter.rect(rect, 14.0, th.card, Stroke::new(1.0, th.line), StrokeKind::Inside);
+
+        let cy = rect.center().y;
+        let mut x = rect.left() + 15.0;
+        let chip_rect = Rect::from_min_size(pos2(x, cy - chip_size.y / 2.0), chip_size);
+        painter.rect_filled(chip_rect, 10.0, th.accent);
+        painter.galley(chip_rect.min + vec2(9.0, 3.0), chip, Color32::WHITE);
+        x += chip_size.x + 12.0;
+        let body_w = body.size().x;
+        painter.galley(pos2(x, cy - body.size().y / 2.0), body, th.text);
+        x += body_w + 14.0;
+        let button_rect = Rect::from_min_size(pos2(x, cy - button.y / 2.0), button);
+        ui.scope_builder(UiBuilder::new().max_rect(button_rect), |ui| {
+            if pill(ui, th, Pill::Normal, None, "Passer").clicked() {
+                actions.push(Action::SkipTutorial);
             }
         });
     }
@@ -528,6 +880,12 @@ impl App {
                 if pill(ui, th, Pill::Primary, None, "Réessayer").clicked() {
                     actions.push(Action::NextLevel);
                 }
+                if !self.undo_used {
+                    ui.add_space(10.0);
+                    if pill(ui, th, Pill::Normal, None, "Annuler la dernière erreur").clicked() {
+                        actions.push(Action::Undo);
+                    }
+                }
             });
         });
     }
@@ -540,40 +898,19 @@ impl App {
             ui.set_width(452.0);
             label(ui, "Options", semibold(24.0), th.text);
 
-            let section = |ui: &mut egui::Ui, title: &str| {
-                ui.add_space(14.0);
-                label(ui, title, semibold(12.0), th.subtext);
-                ui.add_space(6.0);
-            };
-            let row = |ui: &mut egui::Ui, items: &[(&str, bool)]| -> Option<usize> {
-                let mut picked = None;
-                ui.horizontal_wrapped(|ui| {
-                    ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
-                    for (i, (text, selected)) in items.iter().enumerate() {
-                        if pill(ui, th, Pill::Segment(*selected), None, text).clicked() {
-                            picked = Some(i);
-                        }
-                    }
-                });
-                ui.add_space(6.0);
-                picked
-            };
-
-            section(ui, "THÈME");
-            if let Some(i) = row(ui, &[("Clair", !s.dark), ("Sombre", s.dark)]) {
+            section(ui, th, "THÈME");
+            if let Some(i) = segments(ui, th, &[("Clair", !s.dark), ("Sombre", s.dark)]) {
                 actions.push(Action::SetDark(i == 1));
             }
-            section(ui, "FLÈCHE BLOQUÉE");
-            if let Some(i) = row(ui, &[("3 vies par niveau", !s.zen), ("Zen, sans vies", s.zen)]) {
+            section(ui, th, "FLÈCHE BLOQUÉE");
+            if let Some(i) = segments(ui, th, &[("3 vies par niveau", !s.zen), ("Zen, sans vies", s.zen)]) {
                 actions.push(Action::SetZen(i == 1));
             }
-            section(ui, "DIFFICULTÉ");
-            let names = game::DIFFICULTY_NAMES;
-            let items: Vec<(&str, bool)> = names.iter().enumerate().map(|(i, n)| (*n, i == s.difficulty)).collect();
-            if let Some(i) = row(ui, &items) {
+            section(ui, th, "DIFFICULTÉ");
+            if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
                 actions.push(Action::SetDifficulty(i));
             }
-            section(ui, "NIVEAU");
+            section(ui, th, "NIVEAU");
             ui.horizontal(|ui| {
                 if pill(ui, th, Pill::Normal, None, "◀  Précédent").clicked() {
                     actions.push(Action::PrevLevel);
@@ -585,11 +922,11 @@ impl App {
                     actions.push(Action::SkipLevel);
                 }
             });
-            section(ui, "AFFICHAGE ET SON");
-            if let Some(i) = row(ui, &[("Flèches colorées", s.colored), ("Une seule couleur", !s.colored)]) {
+            section(ui, th, "AFFICHAGE ET SON");
+            if let Some(i) = segments(ui, th, &[("Flèches colorées", s.colored), ("Une seule couleur", !s.colored)]) {
                 actions.push(Action::SetColored(i == 0));
             }
-            if let Some(i) = row(ui, &[("Sons activés", s.sound), ("Sons coupés", !s.sound)]) {
+            if let Some(i) = segments(ui, th, &[("Sons activés", s.sound), ("Sons coupés", !s.sound)]) {
                 actions.push(Action::SetSound(i == 0));
             }
             ui.add_space(14.0);
@@ -597,10 +934,13 @@ impl App {
                 if pill(ui, th, Pill::Primary, None, "Fermer").clicked() {
                     actions.push(Action::CloseOptions);
                 }
+                ui.add_space(10.0);
+                if pill(ui, th, Pill::Normal, None, "Revoir le tutoriel").clicked() {
+                    actions.push(Action::ReplayTutorial);
+                }
             });
-            let row = footer.response.rect;
             ui.painter().text(
-                pos2(ui.max_rect().left(), row.center().y),
+                pos2(ui.max_rect().left(), footer.response.rect.center().y),
                 Align2::LEFT_CENTER,
                 format!("MazeArrow (Rust) — version {VERSION}"),
                 regular(12.5),
@@ -609,6 +949,126 @@ impl App {
         });
         if response.should_close() {
             actions.push(Action::CloseOptions);
+        }
+    }
+
+    fn levels_summary(&self) -> String {
+        let prefix = format!("{}-", self.levels_diff);
+        let records: Vec<&LevelRecord> =
+            self.s.records.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, r)| r).collect();
+        let stars: i32 = records.iter().map(|r| r.stars).sum();
+        let done = if records.len() == 1 { "1 niveau terminé".to_owned() } else { format!("{} niveaux terminés", records.len()) };
+        let total = if stars == 1 { "1 étoile".to_owned() } else { format!("{stars} étoiles") };
+        format!("{done}  ·  {total}")
+    }
+
+    fn describe_level(&self, number: i32) -> String {
+        if number > self.s.unlocked[self.levels_diff] {
+            return format!("Niveau {number}  ·  verrouillé");
+        }
+        match self.s.record(self.levels_diff, number) {
+            None => format!("Niveau {number}  ·  pas encore terminé"),
+            Some(r) => {
+                let stars = if r.stars == 1 { "1 étoile".to_owned() } else { format!("{} étoiles", r.stars) };
+                format!("Niveau {number}  ·  {stars}  ·  meilleur temps {}", format_time(r.time))
+            }
+        }
+    }
+
+    /// Écran de sélection : une grille de 50 niveaux par page, avec les étoiles obtenues.
+    fn levels_card(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let th = &self.theme;
+        let diff = self.levels_diff;
+        let unlocked = self.s.unlocked[diff];
+        let first = self.levels_page * PAGE_SIZE + 1;
+        let current = if self.tutorial == 0 && diff == self.s.difficulty { self.level_number } else { 0 };
+
+        let response = self.modal(Margin::symmetric(34, 26)).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.set_width(594.0);
+            label(ui, "Niveaux", semibold(24.0), th.text);
+            section(ui, th, "DIFFICULTÉ");
+            if let Some(i) = segments(ui, th, &difficulty_items(diff)) {
+                actions.push(Action::LevelsDifficulty(i));
+            }
+
+            ui.add_space(8.0);
+            let (grid, _) = ui.allocate_exact_size(vec2(594.0, 274.0), Sense::hover());
+            let painter = ui.painter().clone();
+            let mut info = None;
+            for k in 0..PAGE_SIZE {
+                let number = first + k;
+                let rect = Rect::from_min_size(
+                    grid.min + vec2((k % 10) as f32 * 60.0, (k / 10) as f32 * 56.0),
+                    vec2(54.0, 50.0),
+                );
+                let enabled = number <= unlocked;
+                let response = ui.interact(
+                    rect,
+                    ui.scope_id().with(("tuile", number)),
+                    if enabled { Sense::click() } else { Sense::hover() },
+                );
+                let hovered = response.hovered();
+                if hovered {
+                    info = Some(self.describe_level(number));
+                    if enabled {
+                        ui.ctx().set_cursor_icon(CursorIcon::PointingHand);
+                    }
+                }
+                if enabled && response.clicked() {
+                    actions.push(Action::PickLevel(number));
+                }
+
+                // Une case verrouillée est fondue à 40 % dans la carte.
+                let fade = |c: Color32| if enabled { c } else { mix(th.card, c, 0.4) };
+                let background = if hovered && enabled { th.button_hover } else { th.button };
+                painter.rect_filled(rect, 8.0, fade(background));
+                if number == current {
+                    painter.rect_stroke(rect, 8.0, Stroke::new(2.0, th.accent), StrokeKind::Inside);
+                }
+                let text = painter.layout_no_wrap(number.to_string(), semibold(15.0), fade(th.text));
+                let top = rect.center().y - (text.size().y + 3.0 + 10.0) / 2.0;
+                let text_h = text.size().y;
+                painter.galley(pos2(rect.center().x - text.size().x / 2.0, top), text, th.text);
+                let stars = self.s.record(diff, number).map_or(0, |r| r.stars);
+                for i in 0..3 {
+                    let color = if stars > i { th.star } else { mix(background, th.subtext, 0.35) };
+                    painter.text(
+                        pos2(rect.center().x + (i as f32 - 1.0) * 11.0, top + text_h + 3.0),
+                        Align2::CENTER_TOP,
+                        ICON_STAR,
+                        icons(10.0),
+                        fade(color),
+                    );
+                }
+            }
+
+            ui.add_space(17.0);
+            let footer = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if pill(ui, th, Pill::Primary, None, "Fermer").clicked() {
+                    actions.push(Action::CloseLevels);
+                }
+                ui.add_space(16.0);
+                if pill_enabled(ui, th, Pill::Normal, None, "▶", first + PAGE_SIZE <= unlocked).clicked() {
+                    actions.push(Action::LevelsPage(1));
+                }
+                ui.add_space(12.0);
+                label(ui, &format!("{first} – {}", first + PAGE_SIZE - 1), semibold(14.0), th.text);
+                ui.add_space(12.0);
+                if pill_enabled(ui, th, Pill::Normal, None, "◀", self.levels_page > 0).clicked() {
+                    actions.push(Action::LevelsPage(-1));
+                }
+            });
+            ui.painter().text(
+                pos2(ui.max_rect().left(), footer.response.rect.center().y),
+                Align2::LEFT_CENTER,
+                info.unwrap_or_else(|| self.levels_summary()),
+                regular(12.5),
+                th.subtext,
+            );
+        });
+        if response.should_close() {
+            actions.push(Action::CloseLevels);
         }
     }
 
@@ -630,16 +1090,12 @@ impl App {
         });
     }
 
-    fn first(&self, free: bool) -> Option<usize> {
-        (0..self.level.arrows.len()).find(|&i| !self.level.arrows[i].removed && self.level.is_free(i) == free)
-    }
-
     fn test_click(&mut self, free: bool, now: f64) {
         if let Some(id) = self.first(free) {
             match self.board.click(&mut self.level, id, now) {
-                Some(BoardEvent::Removed) => self.on_removed(),
+                Some(BoardEvent::Removed) => self.on_removed(now),
                 Some(BoardEvent::Blocked) => self.on_blocked(now),
-                None => {}
+                _ => {}
             }
         }
     }
@@ -654,39 +1110,83 @@ impl App {
             self.autotest = Some(t);
             return;
         }
+        // Mêmes libellés que le parcours de la version .NET, pour pouvoir comparer les deux journaux.
+        let b = |v: bool| if v { "True" } else { "False" };
         let mut wait = 0.15;
         let mut advance = true;
         match t.step {
-            0 => self.snap(ctx, &t, "1-debut"),
+            0 => {
+                self.snap(ctx, &t, "0-tutoriel-etape1");
+                t.log.push(format!("Tutoriel au premier lancement : étape {} (attendu 1)", self.tutorial));
+            }
             1 => {
+                self.test_click(true, now);
+                wait = 0.7;
+            }
+            2 => {
+                self.snap(ctx, &t, "0-tutoriel-etape2");
+                t.log.push(format!("Après une flèche libre : étape {} (attendu 2)", self.tutorial));
+            }
+            3 => {
+                self.test_click(false, now);
+                wait = 0.5;
+            }
+            4 => {
+                t.log.push(format!(
+                    "Après une flèche bloquée : étape {} (attendu 3), vies={} (attendu 3)",
+                    self.tutorial, self.lives
+                ));
+                self.apply(Action::SkipTutorial, ctx, now);
+                wait = 0.5;
+            }
+            5 => {
+                t.log.push(format!(
+                    "Tutoriel passé : terminé={}, niveau {} (attendu 1)",
+                    b(self.s.tutorial_done),
+                    self.level_number
+                ));
+                self.snap(ctx, &t, "1-debut");
+            }
+            6 => {
                 self.test_click(false, now);
                 wait = 0.13;
             }
-            2 => {
+            7 => {
                 self.snap(ctx, &t, "2-fleche-bloquee");
                 t.log.push(format!("Flèche bloquée : vies={} (attendu 2), erreurs={} (attendu 1)", self.lives, self.errors));
                 wait = 0.6;
             }
-            3 => {
-                t.log.push(format!("Indice trouvé : {}", self.board.show_hint(&self.level, now)));
+            8 => {
+                self.undo();
+                t.log.push(format!("Annulation : vies={} (attendu 3), erreurs={} (attendu 0)", self.lives, self.errors));
+                self.test_click(false, now);
+                wait = 0.5;
+            }
+            9 => {
+                self.undo();
+                t.log.push(format!(
+                    "Seconde annulation refusée : vies={} (attendu 2), erreurs={} (attendu 1)",
+                    self.lives, self.errors
+                ));
+                t.log.push(format!("Indice trouvé : {}", b(self.board.show_hint(&self.level, now))));
                 wait = 0.25;
             }
-            4 => self.snap(ctx, &t, "3-indice"),
-            5 => {
-                self.apply(Action::OpenOptions, now);
-                self.apply(Action::SetDark(true), now);
+            10 => self.snap(ctx, &t, "3-indice"),
+            11 => {
+                self.apply(Action::OpenOptions, ctx, now);
+                self.apply(Action::SetDark(true), ctx, now);
                 wait = 0.3;
             }
-            6 => self.snap(ctx, &t, "4-options-sombre"),
-            7 => {
-                self.apply(Action::CloseOptions, now);
+            12 => self.snap(ctx, &t, "4-options-sombre"),
+            13 => {
+                self.apply(Action::CloseOptions, ctx, now);
                 let before = self.level.remaining();
                 self.test_click(true, now);
                 t.log.push(format!("Flèche libre : restantes {before} -> {}", self.level.remaining()));
                 wait = 0.14;
             }
-            8 => self.snap(ctx, &t, "5-sortie-sombre"),
-            9 => {
+            14 => self.snap(ctx, &t, "5-sortie-sombre"),
+            15 => {
                 if self.level.remaining() > 0 {
                     self.test_click(true, now);
                     wait = 0.04;
@@ -695,40 +1195,67 @@ impl App {
                     wait = 1.1;
                 }
             }
-            10 => {
+            16 => {
                 self.snap(ctx, &t, "6-victoire");
                 t.log.push(format!(
-                    "Victoire affichée : {}, niveau suivant = {}",
-                    self.card == Card::Win,
-                    self.s.levels[0]
+                    "Victoire affichée : {}, niveau suivant = {}, record du niveau 1 = {} étoiles (attendu 2), débloqué = {} (attendu 2)",
+                    b(self.card == Card::Win),
+                    self.s.levels[0],
+                    self.s.record(0, 1).map_or(0, |r| r.stars),
+                    self.s.unlocked[0]
                 ));
             }
-            11 => {
+            17 => {
+                self.load_level(false);
+                self.apply(Action::OpenLevels, ctx, now);
+                wait = 0.3;
+            }
+            18 => {
+                self.snap(ctx, &t, "6-niveaux-sombre");
+                t.log.push(format!("Écran des niveaux : {}, {}", b(self.card == Card::Levels), self.levels_summary()));
+            }
+            19 => {
+                self.apply(Action::PickLevel(1), ctx, now);
+                wait = 0.2;
+            }
+            20 => {
+                t.log.push(format!("Niveau choisi dans la grille : {} (attendu 1)", self.level_number));
                 self.s.levels[0] = 3;
                 self.load_level(false);
                 wait = 0.4;
             }
-            12 => self.snap(ctx, &t, "7-silhouette-sombre"),
-            13 => {
-                self.apply(Action::SetDark(false), now);
+            21 => self.snap(ctx, &t, "7-silhouette-sombre"),
+            22 => {
+                self.apply(Action::SetDark(false), ctx, now);
                 self.s.difficulty = 4;
                 self.s.levels[4] = 6;
                 self.load_level(false);
                 wait = 0.4;
             }
-            14 => self.snap(ctx, &t, "8-expert-clair"),
-            15 | 16 => {
+            23 => self.snap(ctx, &t, "8-expert-clair"),
+            24 | 25 => {
                 self.test_click(false, now);
                 wait = 0.12;
             }
-            17 => {
+            26 => {
                 self.test_click(false, now);
                 wait = 0.75;
             }
-            18 => {
+            27 => {
                 self.snap(ctx, &t, "9-plus-de-vies");
-                t.log.push(format!("Plus de vies affiché : {}", self.card == Card::Fail));
-                t.log.push("Parcours terminé sans erreur.".to_owned());
+                t.log.push(format!("Plus de vies affiché : {}", b(self.card == Card::Fail)));
+            }
+            28 => {
+                self.undo();
+                wait = 0.2;
+            }
+            29 => {
+                t.log.push(format!(
+                    "Annulation depuis la carte : vies={} (attendu 1), carte fermée = {}",
+                    self.lives,
+                    b(self.card != Card::Fail)
+                ));
+                t.log.push("Parcours terminé sans exception.".to_owned());
                 wait = 0.3;
             }
             _ => {
@@ -762,6 +1289,14 @@ impl eframe::App for App {
                 egui::SystemTheme::Light
             }));
         }
+        self.track_window(&ctx, now);
+        if self.start_fullscreen {
+            // Demandé ici plutôt qu'à la création : la fenêtre garde ainsi sa taille normale en mémoire.
+            self.start_fullscreen = false;
+            let was_maximized = self.was_maximized;
+            self.set_fullscreen(&ctx, true, now);
+            self.was_maximized = was_maximized;
+        }
 
         // Le chronomètre s'arrête quand la fenêtre perd le focus, et la partie est enregistrée.
         let focused = ctx.input(|i| i.focused);
@@ -770,15 +1305,32 @@ impl eframe::App for App {
             if !focused {
                 self.clock.stop();
                 self.save_progress();
-            } else if !self.finished && self.card == Card::None {
-                self.clock.start();
+            } else if self.card == Card::None {
+                self.resume_clock();
             }
         }
 
         if let Some((at, card)) = self.pending_card {
             if now >= at {
                 self.pending_card = None;
-                self.card = card;
+                // L'erreur a pu être annulée, ou le niveau relancé, entre-temps.
+                let still_valid = match card {
+                    Card::Fail => self.finished && self.lives <= 0,
+                    _ => self.finished,
+                };
+                if still_valid {
+                    self.card = card;
+                }
+            } else {
+                ctx.request_repaint();
+            }
+        }
+        if let Some(at) = self.tutorial_end_at {
+            if now >= at {
+                self.tutorial_end_at = None;
+                if self.tutorial > 0 {
+                    self.finish_tutorial();
+                }
             } else {
                 ctx.request_repaint();
             }
@@ -798,29 +1350,47 @@ impl eframe::App for App {
             ui.painter().text(
                 pos2(rect.center().x, rect.bottom() - 7.0),
                 Align2::CENTER_BOTTOM,
-                "Clic : faire sortir la flèche   ·   Clic droit maintenu : voir sa trajectoire   ·   Molette : zoom   ·   Glisser : déplacer",
+                "Clic : faire sortir la flèche   ·   Clic droit maintenu : voir sa trajectoire   ·   Molette : zoom   ·   Glisser : déplacer   ·   F11 : plein écran",
                 regular(11.5),
                 self.theme.subtext,
             );
+            if self.undo_available() {
+                // Annulation de la dernière erreur, une fois par niveau : petit bouton en bas à droite.
+                let corner = Rect::from_min_max(rect.min, rect.max - vec2(12.0, 3.0));
+                ui.scope_builder(UiBuilder::new().max_rect(corner).layout(Layout::bottom_up(Align::Max)), |ui| {
+                    if pill(ui, &self.theme, Pill::Small, Some(ICON_UNDO), "Annuler  ·  Ctrl+Z")
+                        .on_hover_text("Annuler la dernière erreur, une fois par niveau (Ctrl+Z)")
+                        .clicked()
+                    {
+                        actions.push(Action::Undo);
+                    }
+                });
+            }
+            if self.tutorial > 0 {
+                self.tutorial_banner(ui, rect, &mut actions);
+            }
         });
         for event in events {
             match event {
-                BoardEvent::Removed => self.on_removed(),
+                BoardEvent::Removed => self.on_removed(now),
                 BoardEvent::Blocked => self.on_blocked(now),
+                BoardEvent::Guide => {
+                    if self.tutorial == 3 {
+                        self.set_tutorial_step(4);
+                    }
+                }
             }
-        }
-        if self.finished && self.level.remaining() == 0 && self.card == Card::None && self.pending_card.is_none() {
-            self.pending_card = Some((now + 0.52, Card::Win));
         }
 
         match self.card {
             Card::Win => self.win_card(&ctx, &mut actions),
             Card::Fail => self.fail_card(&ctx, &mut actions),
             Card::Options => self.options_card(&ctx, &mut actions),
+            Card::Levels => self.levels_card(&ctx, &mut actions),
             Card::None => {}
         }
         for action in actions {
-            self.apply(action, now);
+            self.apply(action, &ctx, now);
         }
 
         self.autotest_tick(&ctx, now);
@@ -831,6 +1401,7 @@ impl eframe::App for App {
 
     fn on_exit(&mut self) {
         if self.autotest.is_none() {
+            self.save_window();
             self.save_progress();
         }
     }
@@ -843,38 +1414,98 @@ enum Pill {
     Normal,
     Primary,
     Segment(bool),
+    Small,
+}
+
+fn pill_metrics(kind: Pill) -> (FontId, Vec2, f32, f32, f32) {
+    // police, marge intérieure, rayon, taille du pictogramme, espace après le pictogramme
+    match kind {
+        Pill::Normal => (regular(14.0), vec2(14.0, 8.0), 9.0, 14.0, 7.0),
+        Pill::Primary => (semibold(15.0), vec2(22.0, 11.0), 10.0, 15.0, 7.0),
+        Pill::Segment(_) => (regular(14.0), vec2(14.0, 7.0), 8.0, 14.0, 7.0),
+        Pill::Small => (regular(12.5), vec2(10.0, 4.0), 9.0, 12.5, 6.0),
+    }
+}
+
+fn pill_size(ui: &egui::Ui, kind: Pill, icon: Option<&str>, text: &str) -> Vec2 {
+    let (font, pad, _, icon_size, gap) = pill_metrics(kind);
+    let galley = ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER);
+    let icon_w = icon.map_or(0.0, |i| {
+        ui.painter().layout_no_wrap(i.to_owned(), icons(icon_size), Color32::PLACEHOLDER).size().x + gap
+    });
+    vec2(galley.size().x + icon_w + pad.x * 2.0, galley.size().y + pad.y * 2.0)
 }
 
 /// Bouton arrondi, avec pictogramme facultatif, aux mêmes proportions que ceux de la version .NET.
 fn pill(ui: &mut egui::Ui, th: &Theme, kind: Pill, icon: Option<&str>, text: &str) -> egui::Response {
-    let (font, pad, radius) = match kind {
-        Pill::Normal => (regular(14.0), vec2(14.0, 8.0), 9.0),
-        Pill::Primary => (semibold(15.0), vec2(22.0, 11.0), 10.0),
-        Pill::Segment(_) => (regular(14.0), vec2(14.0, 7.0), 8.0),
-    };
+    pill_enabled(ui, th, kind, icon, text, true)
+}
+
+fn pill_enabled(
+    ui: &mut egui::Ui,
+    th: &Theme,
+    kind: Pill,
+    icon: Option<&str>,
+    text: &str,
+    enabled: bool,
+) -> egui::Response {
+    let (font, pad, radius, icon_size, gap) = pill_metrics(kind);
     let placeholder = Color32::PLACEHOLDER;
     let galley = ui.painter().layout_no_wrap(text.to_owned(), font, placeholder);
-    let icon_galley = icon.map(|i| ui.painter().layout_no_wrap(i.to_owned(), icons(14.0), placeholder));
-    let icon_w = icon_galley.as_ref().map_or(0.0, |g| g.size().x + 7.0);
+    let icon_galley = icon.map(|i| ui.painter().layout_no_wrap(i.to_owned(), icons(icon_size), placeholder));
+    let icon_w = icon_galley.as_ref().map_or(0.0, |g| g.size().x + gap);
     let size = vec2(galley.size().x + icon_w + pad.x * 2.0, galley.size().y + pad.y * 2.0);
-    let (rect, response) = ui.allocate_exact_size(size, Sense::click());
-    let response = response.on_hover_cursor(CursorIcon::PointingHand);
-    let hovered = response.hovered();
-    let (fill, color) = match kind {
-        Pill::Normal => (if hovered { th.button_hover } else { th.button }, th.text),
+    let (rect, mut response) = ui.allocate_exact_size(size, if enabled { Sense::click() } else { Sense::hover() });
+    if enabled {
+        response = response.on_hover_cursor(CursorIcon::PointingHand);
+    }
+    let hovered = enabled && response.hovered();
+    let (mut fill, mut color) = match kind {
+        Pill::Normal | Pill::Small => (if hovered { th.button_hover } else { th.button }, th.text),
         Pill::Primary => (if hovered { th.accent_hover } else { th.accent }, Color32::WHITE),
         Pill::Segment(true) => (th.accent, Color32::WHITE),
         Pill::Segment(false) => (if hovered { th.button_hover } else { th.button }, th.text),
     };
+    if !enabled {
+        // Un bouton inactif est fondu à 45 % dans la carte qui le porte.
+        fill = mix(th.card, fill, 0.45);
+        color = mix(th.card, color, 0.45);
+    }
     let painter = ui.painter();
     painter.rect_filled(rect, radius, fill);
     let mut x = rect.left() + pad.x;
     if let Some(g) = icon_galley {
         painter.galley(pos2(x, rect.center().y - g.size().y / 2.0 + 1.0), g.clone(), color);
-        x += g.size().x + 7.0;
+        x += g.size().x + gap;
     }
     painter.galley(pos2(x, rect.center().y - galley.size().y / 2.0), galley, color);
     response
+}
+
+/// Titre de section d'une carte (« THÈME », « DIFFICULTÉ »…).
+fn section(ui: &mut egui::Ui, th: &Theme, title: &str) {
+    ui.add_space(14.0);
+    label(ui, title, semibold(12.0), th.subtext);
+    ui.add_space(6.0);
+}
+
+/// Rangée de boutons à choix unique. Renvoie l'indice de celui qui vient d'être cliqué.
+fn segments(ui: &mut egui::Ui, th: &Theme, items: &[(&str, bool)]) -> Option<usize> {
+    let mut picked = None;
+    ui.horizontal_wrapped(|ui| {
+        ui.spacing_mut().item_spacing = vec2(6.0, 6.0);
+        for (i, (text, selected)) in items.iter().enumerate() {
+            if pill(ui, th, Pill::Segment(*selected), None, text).clicked() {
+                picked = Some(i);
+            }
+        }
+    });
+    ui.add_space(6.0);
+    picked
+}
+
+fn difficulty_items(selected: usize) -> Vec<(&'static str, bool)> {
+    game::DIFFICULTY_NAMES.iter().enumerate().map(|(i, n)| (*n, i == selected)).collect()
 }
 
 fn label(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {

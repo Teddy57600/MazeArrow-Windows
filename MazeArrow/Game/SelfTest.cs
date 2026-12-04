@@ -64,6 +64,24 @@ public static class SelfTest
                           $"libres au départ={free / count:P0} génération max={ms:F0} ms");
             sb.AppendLine($"  empreinte {LevelFactory.DifficultyNames[diff]} = {print:X16}");
         }
+        var tutorial = LevelFactory.CreateTutorial();
+        ulong tp = 14695981039346656037UL;
+        void TMix(int v)
+        {
+            for (int b = 0; b < 4; b++)
+            {
+                tp ^= (byte)(v >> (8 * b));
+                tp *= 1099511628211UL;
+            }
+        }
+        TMix(tutorial.Width); TMix(tutorial.Height); TMix(tutorial.Arrows.Count);
+        foreach (var a in tutorial.Arrows)
+        {
+            TMix(a.Dx); TMix(a.Dy); TMix(a.ColorIndex); TMix(a.Cells.Length);
+            foreach (var c in a.Cells) { TMix(c.X); TMix(c.Y); }
+        }
+        int tfree = tutorial.Arrows.Count(a => tutorial.FirstBlocker(a, out _) == null);
+        sb.AppendLine($"  empreinte Tutoriel = {tp:X16} ({tutorial.Arrows.Count} flèches, {tfree} libres)");
         sb.AppendLine(failures == 0 ? "OK : tous les niveaux sont résolubles." : $"ÉCHEC : {failures} niveaux non résolubles.");
         return sb.ToString();
     }

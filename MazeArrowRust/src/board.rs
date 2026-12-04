@@ -30,6 +30,8 @@ struct Anim {
 pub enum BoardEvent {
     Removed,
     Blocked,
+    /// Le joueur a demandé la trajectoire d'une flèche (clic droit).
+    Guide,
 }
 
 pub struct Board {
@@ -43,6 +45,10 @@ pub struct Board {
     hint: Option<usize>,
     hint_until: f64,
     guide: Option<usize>,
+    /// Flèche désignée par le tutoriel : elle pulse tant qu'elle est désignée.
+    pub coach: Option<usize>,
+    /// Espace réservé en haut du plateau (bandeau du tutoriel).
+    pub top_inset: f32,
     pub input_enabled: bool,
     pub colored: bool,
 }
@@ -60,6 +66,8 @@ impl Board {
             hint: None,
             hint_until: 0.0,
             guide: None,
+            coach: None,
+            top_inset: 0.0,
             input_enabled: true,
             colored: true,
         }
@@ -71,6 +79,7 @@ impl Board {
         self.hover = None;
         self.hint = None;
         self.guide = None;
+        self.coach = None;
         self.reset_view();
     }
 
@@ -129,10 +138,11 @@ impl Board {
 
     fn layout(&mut self, rect: Rect, level: &Level) {
         let aw = (rect.width() - 2.0 * PAD).max(50.0);
-        let ah = (rect.height() - 2.0 * PAD).max(50.0);
+        let ah = (rect.height() - 2.0 * PAD - self.top_inset).max(50.0);
         let (w, h) = (level.width as f32, level.height as f32);
         self.scale = (aw / w).min(ah / h) * self.zoom;
-        self.origin = rect.center() - vec2(w * self.scale / 2.0, h * self.scale / 2.0) + self.pan;
+        let center = rect.center() + vec2(0.0, self.top_inset / 2.0);
+        self.origin = center - vec2(w * self.scale / 2.0, h * self.scale / 2.0) + self.pan;
     }
 
     fn to_screen(&self, cx: f64, cy: f64) -> Pos2 {
@@ -200,6 +210,9 @@ impl Board {
         let (right_pressed, right_down) = ui.input(|i| (i.pointer.secondary_pressed(), i.pointer.secondary_down()));
         if right_pressed && self.input_enabled {
             self.guide = pointer.and_then(|p| self.arrow_at_screen(level, p));
+            if self.guide.is_some() {
+                events.push(BoardEvent::Guide);
+            }
         }
         if !right_down {
             self.guide = None;
@@ -237,8 +250,11 @@ impl Board {
                 self.hint = None;
             }
         }
+        if self.coach.is_some_and(|c| level.arrows[c].removed) {
+            self.coach = None;
+        }
         let flashing = self.vis.iter().any(|v| v.flash_until > now);
-        if !self.anims.is_empty() || flashing || self.hint.is_some() {
+        if !self.anims.is_empty() || flashing || self.hint.is_some() || self.coach.is_some() {
             ui.ctx().request_repaint();
         }
 
@@ -279,6 +295,7 @@ impl Board {
         let flash = vs.flash_until > now;
         let hint = self.hint == Some(a.id);
         let hover = self.hover == Some(a.id) && !a.removed;
+        let coach = self.coach == Some(a.id) && !a.removed;
         let base = if flash {
             theme.error
         } else if hint {
@@ -291,11 +308,19 @@ impl Board {
         let color = mix(theme.bg, base, vs.opacity);
         let width = self.scale * LINE_WIDTH * if hover { 1.3 } else { 1.0 };
 
-        if hover || hint {
-            let pulse = if hint { 0.5 + 0.5 * (now * 9.0).sin() as f32 } else { 1.0 };
-            let glow_base = if hint { theme.hint } else { base };
-            let glow = mix(theme.bg, glow_base, 0.28 * vs.opacity);
-            stroke_round(painter, line.clone(), width * (2.2 + if hint { pulse } else { 0.0 }), glow);
+        if hover || hint || coach {
+            let pulsing = hint || coach;
+            let pulse = if pulsing { 0.5 + 0.5 * (now * 9.0).sin() as f32 } else { 1.0 };
+            let glow_base = if hint {
+                theme.hint
+            } else if coach {
+                theme.accent
+            } else {
+                base
+            };
+            let strength = if coach && !hint { 0.45 } else { 0.28 };
+            let glow = mix(theme.bg, glow_base, strength * vs.opacity);
+            stroke_round(painter, line.clone(), width * (2.2 + if pulsing { pulse } else { 0.0 }), glow);
         }
         stroke_round(painter, line, width, color);
 

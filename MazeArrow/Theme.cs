@@ -12,6 +12,7 @@ public static class Theme
     public static Brush Dot { get; private set; } = Brushes.Gray;
     public static Brush Error { get; private set; } = Brushes.Red;
     public static Brush Hint { get; private set; } = Brushes.Green;
+    public static Brush Accent { get; private set; } = Brushes.Blue;
 
     public static bool SystemPrefersDark()
     {
@@ -60,6 +61,7 @@ public static class Theme
             Set("AccentBrush", "#4F5BD5");
             Set("AccentHoverBrush", "#6370E0");
         }
+        Accent = (Brush)Application.Current.Resources["AccentBrush"];
         Application.Current.Resources["ErrorBrush"] = Error;
         Set("StarBrush", "#F5B731");
     }

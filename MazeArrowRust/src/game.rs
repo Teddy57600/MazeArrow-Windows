@@ -554,6 +554,14 @@ pub fn create_level(difficulty: usize, number: i32) -> Level {
     level
 }
 
+/// Petit niveau fixe du tutoriel (6 × 4 cases, 8 flèches dont 4 libres), identique dans les deux versions.
+pub fn create_tutorial() -> Level {
+    let mut level = generate(62, 6, 4, None, 2, 4, 0.5);
+    level.shape_name = "Tutoriel";
+    level.difficulty_name = "Tutoriel";
+    level
+}
+
 // --- Silhouettes : u, v dans [-1, 1], v vers le bas ---
 
 fn heart(u: f64, v: f64) -> bool {
@@ -627,6 +635,28 @@ fn tri(u: f64, v: f64, x1: f64, y1: f64, x2: f64, y2: f64, x3: f64, y3: f64) -> 
 // empreinte comparable à celle de la version .NET.
 // ---------------------------------------------------------------------------------------------
 
+fn fingerprint(print: &mut u64, level: &Level) {
+    let mut mix = |v: i32| {
+        for b in v.to_le_bytes() {
+            *print ^= b as u64;
+            *print = print.wrapping_mul(1_099_511_628_211);
+        }
+    };
+    mix(level.width);
+    mix(level.height);
+    mix(level.arrows.len() as i32);
+    for a in &level.arrows {
+        mix(a.dx);
+        mix(a.dy);
+        mix(a.color_index);
+        mix(a.cells.len() as i32);
+        for c in &a.cells {
+            mix(c.x);
+            mix(c.y);
+        }
+    }
+}
+
 pub fn selftest() -> String {
     let mut out = String::new();
     let mut failures = 0;
@@ -635,12 +665,6 @@ pub fn selftest() -> String {
         let mut unsolved = 0;
         let (mut fill, mut arrows, mut free, mut ms) = (0.0f64, 0.0f64, 0.0f64, 0.0f64);
         let mut print: u64 = 14_695_981_039_346_656_037;
-        let mut mix = |v: i32| {
-            for b in v.to_le_bytes() {
-                print ^= b as u64;
-                print = print.wrapping_mul(1_099_511_628_211);
-            }
-        };
         for n in 1..=count {
             let start = std::time::Instant::now();
             let mut level = create_level(diff, n);
@@ -648,19 +672,7 @@ pub fn selftest() -> String {
             let cells = level.mask.iter().filter(|m| **m).count();
             let used = level.owner.iter().filter(|o| **o >= 0).count();
             fill += used as f64 / cells as f64;
-            mix(level.width);
-            mix(level.height);
-            mix(level.arrows.len() as i32);
-            for a in &level.arrows {
-                mix(a.dx);
-                mix(a.dy);
-                mix(a.color_index);
-                mix(a.cells.len() as i32);
-                for c in &a.cells {
-                    mix(c.x);
-                    mix(c.y);
-                }
-            }
+            fingerprint(&mut print, &level);
             arrows += level.arrows.len() as f64;
             let free_now = (0..level.arrows.len()).filter(|&i| level.is_free(i)).count();
             free += free_now as f64 / level.arrows.len() as f64;
@@ -688,6 +700,11 @@ pub fn selftest() -> String {
         );
         let _ = writeln!(out, "  empreinte {} = {:016X}", DIFFICULTY_NAMES[diff], print);
     }
+    let tutorial = create_tutorial();
+    let mut print: u64 = 14_695_981_039_346_656_037;
+    fingerprint(&mut print, &tutorial);
+    let free = (0..tutorial.arrows.len()).filter(|&i| tutorial.is_free(i)).count();
+    let _ = writeln!(out, "  empreinte Tutoriel = {:016X} ({} flèches, {} libres)", print, tutorial.arrows.len(), free);
     if failures == 0 {
         out.push_str("OK : tous les niveaux sont résolubles.\n");
     } else {

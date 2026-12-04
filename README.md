@@ -57,6 +57,11 @@ The executables are not code-signed, so Windows SmartScreen may show a warning o
 ## Features
 
 - **Endless levels**, always solvable, and always the same for a given level number.
+- **Guided tutorial** on first launch: three short steps on a small practice board. It can be
+  skipped, and replayed later from the options.
+- **Level selection screen**: every level reached can be replayed, with its best star rating and
+  best time.
+- **Undo for the last mistake**, once per level: the life and the star are given back.
 - **Silhouette levels**: every third level is a shape (heart, star, cat, house, fir tree, fish,
   moon, mushroom, ring and more) instead of a rectangle.
 - **Five difficulty settings**: progressive (the default), easy, medium, hard and expert, each with
@@ -67,6 +72,7 @@ The executables are not code-signed, so Windows SmartScreen may show a warning o
 - **Zoom and pan** for large boards.
 - **Stars and time** at the end of each level, based on the number of mistakes.
 - **Automatic save**: a level in progress is restored on the next launch.
+- **Window memory**: size, position, maximized state and full screen are restored on the next launch.
 - **Single instance**: launching the game twice brings the existing window to the front.
 
 ## Screenshots
@@ -74,6 +80,10 @@ The executables are not code-signed, so Windows SmartScreen may show a warning o
 | Light theme, expert level | Options, dark theme |
 |---|---|
 | <img src="docs/screenshot-expert-light.png" alt="Expert disc level in the light theme" width="400"> | <img src="docs/screenshot-options-dark.png" alt="Options panel in the dark theme" width="400"> |
+
+| Tutorial | Level selection |
+|---|---|
+| <img src="docs/screenshot-tutorial.png" alt="First step of the tutorial" width="400"> | <img src="docs/screenshot-levels-dark.png" alt="Level selection screen in the dark theme" width="400"> |
 
 <div align="center">
 <img src="docs/screenshot-window.png" alt="The game window on Windows 11" width="600">
@@ -89,8 +99,11 @@ The executables are not code-signed, so Windows SmartScreen may show a warning o
 | Pan | Drag with the left mouse button |
 | Reset the view | `0` or `Home` |
 | Hint | `H` |
+| Undo the last mistake (once per level) | `Ctrl+Z` |
 | Restart the level | `R` |
+| Choose a level | `N`, or click the level name |
 | Options | `O` |
+| Full screen | `F11` (`Esc` to leave) |
 | Next level (after a win) | `Enter` or `Space` |
 
 Clicking a blocked arrow makes it bump into the obstacle, which flashes red. In the three-lives
@@ -139,9 +152,14 @@ Both executables accept two hidden command-line switches.
 | Switch | What it does |
 |---|---|
 | `--selftest <report file>` | Generates 150 levels per difficulty, checks that every one can be cleared, and writes a fingerprint of the levels. |
-| `--autotest <folder>` | Runs a scripted tour of the real interface (blocked arrow, hint, options, dark theme, win, out of lives) and saves screenshots. It does not read or change the saved settings. |
+| `--autotest <folder>` | Runs a scripted tour of the real interface (tutorial, blocked arrow, undo, hint, options, dark theme, win, level selection, out of lives), saves screenshots and writes a log. It does not read or change the saved settings. |
 
-The fingerprints written by the two versions must be identical. If the level generator changes,
+The fingerprints written by the two versions must be identical, and so must the two tour logs.
+
+`scripts\test-fenetre.ps1` checks on the real executable that the window comes back at the same
+place and size, and that `F11` toggles full screen. It backs up the save file and restores it.
+
+If the level generator changes,
 change it in both versions and increment the generator version so that old saved games are
 discarded.
 
@@ -174,9 +192,12 @@ docs/               images used in this README
 
 ## Save data
 
-Settings and progress are stored in `%AppData%\MazeArrow\settings.json`. Both versions read and
-write this file. If both are open at the same time, the one closed last overwrites the progress
-of the other.
+Settings, progress, best results and the window placement are stored in
+`%AppData%\MazeArrow\settings.json`. Both versions read and write this file. If both are open at
+the same time, the one closed last overwrites the progress of the other.
+
+Use the same release of both executables: an older executable does not know the fields added by a
+newer one and drops them when it saves.
 
 ## License
 

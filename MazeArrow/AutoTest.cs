@@ -8,11 +8,15 @@ namespace MazeArrow;
 
 /// <summary>
 /// Parcours automatique de l'interface réelle (MazeArrow.exe --autotest dossier) :
-/// joue, ouvre les options, change de thème, termine un niveau et enregistre des captures.
+/// suit le tutoriel, joue, annule une erreur, ouvre les options et l'écran des niveaux, change de
+/// thème, termine un niveau et enregistre des captures.
 /// Les réglages de l'utilisateur ne sont ni lus ni modifiés.
 /// </summary>
 public partial class MainWindow
 {
+    Arrow? FirstArrow(bool free) =>
+        _level.Arrows.FirstOrDefault(a => !a.Removed && (_level.FirstBlocker(a, out _) == null) == free);
+
     public async void RunAutoTest(string dir)
     {
         var log = new List<string>();
@@ -20,14 +24,31 @@ public partial class MainWindow
         {
             Directory.CreateDirectory(dir);
             await Task.Delay(700);
+            Snap(dir, "0-tutoriel-etape1");
+            log.Add($"Tutoriel au premier lancement : étape {_tutorial} (attendu 1)");
+            Board.ClickArrow(FirstArrow(true)!);
+            await Task.Delay(700);
+            Snap(dir, "0-tutoriel-etape2");
+            log.Add($"Après une flèche libre : étape {_tutorial} (attendu 2)");
+            Board.ClickArrow(FirstArrow(false)!);
+            await Task.Delay(500);
+            log.Add($"Après une flèche bloquée : étape {_tutorial} (attendu 3), vies={_lives} (attendu 3)");
+            SkipTutorial_Click(this, new RoutedEventArgs());
+            await Task.Delay(500);
+            log.Add($"Tutoriel passé : terminé={_s.TutorialDone}, niveau {_levelNumber} (attendu 1)");
             Snap(dir, "1-debut");
 
-            var blocked = _level.Arrows.First(a => _level.FirstBlocker(a, out _) != null);
-            Board.ClickArrow(blocked);
+            Board.ClickArrow(FirstArrow(false)!);
             await Task.Delay(130);
             Snap(dir, "2-fleche-bloquee");
             log.Add($"Flèche bloquée : vies={_lives} (attendu 2), erreurs={_errors} (attendu 1)");
             await Task.Delay(600);
+            Undo();
+            log.Add($"Annulation : vies={_lives} (attendu 3), erreurs={_errors} (attendu 0)");
+            Board.ClickArrow(FirstArrow(false)!);
+            await Task.Delay(500);
+            Undo();
+            log.Add($"Seconde annulation refusée : vies={_lives} (attendu 2), erreurs={_errors} (attendu 1)");
 
             log.Add($"Indice trouvé : {Board.ShowHint()}");
             await Task.Delay(250);
@@ -40,21 +61,31 @@ public partial class MainWindow
             CloseOptions();
 
             int before = _level.Remaining;
-            Board.ClickArrow(_level.Arrows.First(a => !a.Removed && _level.FirstBlocker(a, out _) == null));
+            Board.ClickArrow(FirstArrow(true)!);
             await Task.Delay(140);
             Snap(dir, "5-sortie-sombre");
             log.Add($"Flèche libre : restantes {before} -> {_level.Remaining}");
 
             while (_level.Remaining > 0)
             {
-                Board.ClickArrow(_level.Arrows.First(a => !a.Removed && _level.FirstBlocker(a, out _) == null));
+                Board.ClickArrow(FirstArrow(true)!);
                 await Task.Delay(40);
             }
             await Task.Delay(1100);
             Snap(dir, "6-victoire");
-            log.Add($"Victoire affichée : {WinCard.Visibility == Visibility.Visible}, niveau suivant = {_s.Levels[0]}");
+            var record = _s.Record(0, 1);
+            log.Add($"Victoire affichée : {WinCard.Visibility == Visibility.Visible}, niveau suivant = {_s.Levels[0]}, " +
+                    $"record du niveau 1 = {record?.Stars} étoiles (attendu 2), débloqué = {_s.Unlocked[0]} (attendu 2)");
 
             LoadLevel(false);
+            OpenLevels();
+            await Task.Delay(300);
+            Snap(dir, "6-niveaux-sombre");
+            log.Add($"Écran des niveaux : {LevelsCard.Visibility == Visibility.Visible}, {LevelsInfo.Text}");
+            PickLevel(1);
+            await Task.Delay(200);
+            log.Add($"Niveau choisi dans la grille : {_levelNumber} (attendu 1)");
+
             _s.Levels[0] = 3;
             LoadLevel(false);
             await Task.Delay(400);
@@ -68,15 +99,18 @@ public partial class MainWindow
             await Task.Delay(400);
             Snap(dir, "8-expert-clair");
 
-            // Échec en mode 3 vies
+            // Échec en mode 3 vies, puis annulation depuis la carte
             for (int i = 0; i < 3; i++)
             {
-                Board.ClickArrow(_level.Arrows.First(a => !a.Removed && _level.FirstBlocker(a, out _) != null));
+                Board.ClickArrow(FirstArrow(false)!);
                 await Task.Delay(120);
             }
             await Task.Delay(700);
             Snap(dir, "9-plus-de-vies");
             log.Add($"Plus de vies affiché : {FailCard.Visibility == Visibility.Visible}");
+            Undo();
+            await Task.Delay(200);
+            log.Add($"Annulation depuis la carte : vies={_lives} (attendu 1), carte fermée = {FailCard.Visibility != Visibility.Visible}");
             log.Add("Parcours terminé sans exception.");
         }
         catch (Exception ex)
@@ -93,7 +127,11 @@ public partial class MainWindow
         var bmp = new RenderTargetBitmap((int)root.ActualWidth, (int)root.ActualHeight, 96, 96, PixelFormats.Pbgra32);
         var dv = new DrawingVisual();
         using (var dc = dv.RenderOpen())
+        {
+            // Le fond appartient à la fenêtre, pas à son contenu : on le peint d'abord.
+            dc.DrawRectangle(Background, null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
             dc.DrawRectangle(new VisualBrush(root), null, new Rect(0, 0, root.ActualWidth, root.ActualHeight));
+        }
         bmp.Render(dv);
         var enc = new PngBitmapEncoder();
         enc.Frames.Add(BitmapFrame.Create(bmp));
