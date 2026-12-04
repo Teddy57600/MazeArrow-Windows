@@ -16,6 +16,7 @@ public static class W {
     [DllImport("user32.dll")] public static extern bool SetProcessDPIAware();
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr h, out RECT r);
     [DllImport("user32.dll")] public static extern bool MoveWindow(IntPtr h, int x, int y, int w, int hh, bool repaint);
+    [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int cmd);
     [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr w, IntPtr l);
     [DllImport("user32.dll")] public static extern int GetSystemMetrics(int i);
     [DllImport("user32.dll")] static extern bool EnumWindows(EnumProc cb, IntPtr l);
@@ -73,6 +74,9 @@ if ($hadSettings) { Copy-Item $settings $backup -Force }
 try {
     $p = Start-Game
     "Au lancement          : $(Get-Rect $p)"
+    # Le joueur a pu laisser la fenêtre agrandie : on la ramène à l'état normal avant de la déplacer.
+    [W]::ShowWindow([W]::MainWindow($p.Id), 9) | Out-Null   # SW_RESTORE
+    Start-Sleep -Milliseconds 600
     [W]::MoveWindow([W]::MainWindow($p.Id), 180, 110, 1290, 880, $true) | Out-Null
     Start-Sleep -Milliseconds 600
     $moved = Get-Rect $p

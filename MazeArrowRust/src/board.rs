@@ -10,6 +10,8 @@ use std::f64::consts::PI;
 const PAD: f32 = 30.0;
 const LINE_WIDTH: f32 = 0.24; // en fraction de case
 const CORNER_RADIUS: f32 = 0.34;
+const VIEW_MARGIN: f32 = 24.0; // un peu moins que PAD : un plateau non déplacé est toujours « visible »
+const PAN_DURATION: f64 = 0.35;
 
 #[derive(Clone)]
 struct Vis {
@@ -41,6 +43,10 @@ pub struct Board {
     pan: Vec2,
     scale: f32,
     origin: Pos2,
+    /// Zone du plateau à l'écran, lors de la dernière image.
+    view: Rect,
+    /// Recentrage animé sur la flèche de l'indice : départ, arrivée, instant de départ.
+    pan_anim: Option<(Vec2, Vec2, f64)>,
     hover: Option<usize>,
     hint: Option<usize>,
     hint_until: f64,
@@ -62,6 +68,8 @@ impl Board {
             pan: Vec2::ZERO,
             scale: 1.0,
             origin: Pos2::ZERO,
+            view: Rect::NOTHING,
+            pan_anim: None,
             hover: None,
             hint: None,
             hint_until: 0.0,
@@ -86,17 +94,71 @@ impl Board {
     pub fn reset_view(&mut self) {
         self.zoom = 1.0;
         self.pan = Vec2::ZERO;
+        self.pan_anim = None;
     }
 
-    /// Met en évidence une flèche qui peut sortir. Renvoie false s'il n'y en a pas.
+    /// Met en évidence la flèche la plus utile à sortir (celle qui en libère le plus) et ramène la
+    /// vue sur elle si elle n'est pas entièrement visible. Renvoie false si aucune ne peut sortir.
     pub fn show_hint(&mut self, level: &Level, now: f64) -> bool {
-        let free: Vec<usize> = (0..level.arrows.len()).filter(|&i| level.is_free(i)).collect();
-        if free.is_empty() {
-            return false;
-        }
-        self.hint = Some(free[(now * 1000.0) as usize % free.len()]);
+        let Some((best, _, _)) = level.best_hint() else { return false };
+        self.hint = Some(best);
         self.hint_until = now + 2.4;
+        self.bring_into_view(&level.arrows[best], now);
         true
+    }
+
+    /// Coins, à l'écran, du rectangle qui contient la flèche.
+    fn arrow_corners(&self, a: &Arrow) -> (Pos2, Pos2) {
+        let x0 = a.cells.iter().map(|c| c.x).min().unwrap_or(0);
+        let x1 = a.cells.iter().map(|c| c.x).max().unwrap_or(0) + 1;
+        let y0 = a.cells.iter().map(|c| c.y).min().unwrap_or(0);
+        let y1 = a.cells.iter().map(|c| c.y).max().unwrap_or(0) + 1;
+        (self.to_screen(x0 as f64, y0 as f64), self.to_screen(x1 as f64, y1 as f64))
+    }
+
+    /// La flèche tient-elle entièrement dans la vue ?
+    fn is_in_view(&self, a: &Arrow) -> bool {
+        let (p0, p1) = self.arrow_corners(a);
+        let v = self.view;
+        p0.x >= v.left() + VIEW_MARGIN
+            && p1.x <= v.right() - VIEW_MARGIN
+            && p0.y >= v.top() + self.top_inset + VIEW_MARGIN
+            && p1.y <= v.bottom() - VIEW_MARGIN
+    }
+
+    /// Pour le parcours automatique : la flèche de l'indice est-elle entièrement visible ?
+    pub fn hint_in_view(&self, level: &Level) -> bool {
+        self.hint.is_some_and(|h| self.is_in_view(&level.arrows[h]))
+    }
+
+    /// Pour le parcours automatique : impose un zoom et un décalage de la vue.
+    pub fn set_view(&mut self, zoom: f32, pan: Vec2) {
+        self.zoom = zoom.clamp(1.0, 6.0);
+        self.pan = pan;
+        self.pan_anim = None;
+    }
+
+    /// Déplace la vue, en douceur, pour que la flèche soit entièrement visible.
+    fn bring_into_view(&mut self, a: &Arrow, now: f64) {
+        let v = self.view;
+        if !v.is_positive() || self.is_in_view(a) {
+            return;
+        }
+        let mut target = Vec2::ZERO; // sans zoom, le plateau entier tient dans la vue : on le remet en place
+        if self.zoom > 1.0 {
+            // Une flèche plus grande que la vue est centrée sur sa tête plutôt que sur son milieu.
+            let (p0, p1) = self.arrow_corners(a);
+            let fits = p1.x - p0.x <= v.width() - 2.0 * VIEW_MARGIN
+                && p1.y - p0.y <= v.height() - self.top_inset - 2.0 * VIEW_MARGIN;
+            let focus = if fits {
+                pos2((p0.x + p1.x) / 2.0, (p0.y + p1.y) / 2.0)
+            } else {
+                self.to_screen(a.head().x as f64 + 0.5, a.head().y as f64 + 0.5)
+            };
+            let center = v.center() + vec2(0.0, self.top_inset / 2.0);
+            target = self.pan + (center - focus);
+        }
+        self.pan_anim = Some((self.pan, target, now));
     }
 
     /// Même effet qu'un clic de souris sur la flèche.
@@ -161,6 +223,17 @@ impl Board {
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
         let painter = ui.painter_at(rect);
+        self.view = rect;
+        if let Some((from, to, start)) = self.pan_anim {
+            let t = ((now - start) / PAN_DURATION) as f32;
+            if t >= 1.0 {
+                self.pan = to;
+                self.pan_anim = None;
+            } else {
+                self.pan = from + (to - from) * (1.0 - (1.0 - t).powi(3));
+                ui.ctx().request_repaint();
+            }
+        }
         self.layout(rect, level);
 
         // --- Souris ---
@@ -180,6 +253,7 @@ impl Board {
                     .sum()
             });
             if notches != 0.0 {
+                self.pan_anim = None;
                 let wx = ((p.x - self.origin.x) / self.scale) as f64;
                 let wy = ((p.y - self.origin.y) / self.scale) as f64;
                 self.zoom = (self.zoom * 1.18f32.powf(notches)).clamp(1.0, 6.0);
@@ -193,7 +267,11 @@ impl Board {
                 self.layout(rect, level);
             }
         }
+        if ui.input(|i| i.pointer.primary_pressed()) && response.contains_pointer() {
+            self.pan_anim = None; // le joueur reprend la main sur la vue
+        }
         if response.dragged_by(PointerButton::Primary) {
+            self.pan_anim = None;
             self.pan += response.drag_delta();
             self.layout(rect, level);
         }

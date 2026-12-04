@@ -57,7 +57,7 @@
                 </StackPanel>
 
                 <StackPanel Grid.Column="2" Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Style="{StaticResource Btn}" Click="Hint_Click" ToolTip="Montrer une flèche qui peut sortir (H)">
+                    <Button Style="{StaticResource Btn}" Click="Hint_Click" ToolTip="Montrer la flèche qui en libère le plus (H)">
                         <StackPanel Orientation="Horizontal">
                             <TextBlock Text="&#xEA80;" FontFamily="{StaticResource IconFont}" VerticalAlignment="Center" Margin="0,1,7,0"/>
                             <TextBlock Text="Indice"/>
@@ -77,6 +77,14 @@
                     </Button>
                 </StackPanel>
             </Grid>
+        </Border>
+
+        <!-- Progression du niveau : part des flèches déjà sorties, sur le bord inférieur de la barre -->
+        <Border Grid.Row="0" Height="4" VerticalAlignment="Bottom" IsHitTestVisible="False"
+                Background="{DynamicResource AccentBrush}" RenderTransformOrigin="0,0.5">
+            <Border.RenderTransform>
+                <ScaleTransform x:Name="ProgressScale" ScaleX="0"/>
+            </Border.RenderTransform>
         </Border>
 
         <local:BoardView x:Name="Board" Grid.Row="1"/>

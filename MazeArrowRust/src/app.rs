@@ -19,6 +19,7 @@ pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 pub const TITLE: &str = concat!("MazeArrow (Rust) ", env!("CARGO_PKG_VERSION"));
 
 const PAGE_SIZE: i32 = 50;
+const PROGRESS_DURATION: f64 = 0.25;
 
 const ICON_HEART: &str = "\u{EB52}";
 const ICON_STAR: &str = "\u{E735}";
@@ -175,6 +176,12 @@ pub struct App {
     /// Étape du tutoriel : 0 = pas de tutoriel, 1 à 3 = étapes guidées, 4 = fin libre.
     tutorial: u8,
     tutorial_end_at: Option<f64>,
+    /// Barre de progression : valeur de départ, valeur visée (-1 = à placer sans animation),
+    /// instant du départ et valeur affichée.
+    progress_from: f32,
+    progress_to: f32,
+    progress_at: f64,
+    progress_shown: f32,
     levels_diff: usize,
     levels_page: i32,
     fullscreen: bool,
@@ -212,6 +219,10 @@ impl App {
             win_lines: [String::new(), String::new()],
             tutorial: 0,
             tutorial_end_at: None,
+            progress_from: 0.0,
+            progress_to: -1.0,
+            progress_at: 0.0,
+            progress_shown: 0.0,
             levels_diff: 0,
             levels_page: 0,
             fullscreen: false,
@@ -283,7 +294,29 @@ impl App {
         self.board.input_enabled = true;
         self.card = Card::None;
         self.pending_card = None;
+        self.progress_to = -1.0; // nouvelle partie : la barre se place sans animation
         self.clock.restart(base);
+    }
+
+    /// Barre de progression : part des flèches déjà sorties. Elle avance en douceur à chaque flèche.
+    fn update_progress(&mut self, ctx: &egui::Context, now: f64) {
+        let total = self.level.arrows.len();
+        let target = if total == 0 { 0.0 } else { 1.0 - self.level.remaining() as f32 / total as f32 };
+        if self.progress_to < 0.0 {
+            self.progress_from = target;
+            self.progress_to = target;
+        } else if target != self.progress_to {
+            self.progress_from = self.progress_shown;
+            self.progress_to = target;
+            self.progress_at = now;
+        }
+        let t = ((now - self.progress_at) / PROGRESS_DURATION) as f32;
+        self.progress_shown = if t >= 1.0 {
+            self.progress_to
+        } else {
+            ctx.request_repaint();
+            self.progress_from + (self.progress_to - self.progress_from) * (1.0 - (1.0 - t).powi(3))
+        };
     }
 
     fn on_removed(&mut self, now: f64) {
@@ -432,6 +465,7 @@ impl App {
         self.board.set_level(&self.level);
         self.board.top_inset = 70.0;
         self.board.input_enabled = true;
+        self.progress_to = -1.0;
         self.set_tutorial_step(1);
     }
 
@@ -690,6 +724,13 @@ impl App {
         let rect = ui.max_rect();
         let painter = ui.painter().clone();
         painter.rect_filled(Rect::from_min_max(pos2(rect.left(), rect.bottom() - 1.0), rect.max), 0.0, th.line);
+        // Progression du niveau : part des flèches déjà sorties, sur le bord inférieur de la barre
+        let progress_right = rect.left() + rect.width() * self.progress_shown;
+        painter.rect_filled(
+            Rect::from_min_max(pos2(rect.left(), rect.bottom() - 4.0), pos2(progress_right, rect.bottom())),
+            0.0,
+            th.accent,
+        );
         let content = Rect::from_min_max(rect.min + vec2(22.0, 12.0), rect.max - vec2(22.0, 13.0));
         let layout = |text: &str, font: FontId, color: Color32| painter.layout_no_wrap(text.to_owned(), font, color);
 
@@ -775,7 +816,7 @@ impl App {
                 actions.push(Action::Restart);
             }
             if pill(ui, th, Pill::Normal, Some(ICON_HINT), "Indice")
-                .on_hover_text("Montrer une flèche qui peut sortir (H)")
+                .on_hover_text("Montrer la flèche qui en libère le plus (H)")
                 .clicked()
             {
                 actions.push(Action::Hint);
@@ -1168,25 +1209,54 @@ impl App {
                     "Seconde annulation refusée : vies={} (attendu 2), erreurs={} (attendu 1)",
                     self.lives, self.errors
                 ));
+                let (id, frees, awaited) = self.level.best_hint().map_or((-1, 0, 0), |(i, f, w)| (i as i32, f, w));
+                t.log.push(format!("Meilleur indice : flèche {id}, en libère {frees}, attendue par {awaited}"));
                 t.log.push(format!("Indice trouvé : {}", b(self.board.show_hint(&self.level, now))));
                 wait = 0.25;
             }
             10 => self.snap(ctx, &t, "3-indice"),
             11 => {
+                // Vue zoomée et poussée hors de l'écran : l'indice doit la ramener sur la flèche.
+                self.board.set_view(4.0, vec2(2000.0, 1500.0));
+                wait = 0.1;
+            }
+            12 => {
+                t.log.push(format!(
+                    "Vue déplacée : indice visible = {} (attendu False)",
+                    b(self.board.hint_in_view(&self.level))
+                ));
+                self.board.show_hint(&self.level, now);
+                wait = 0.6;
+            }
+            13 => {
+                t.log.push(format!(
+                    "Indice recentré : visible = {} (attendu True)",
+                    b(self.board.hint_in_view(&self.level))
+                ));
+                self.snap(ctx, &t, "3b-indice-recentre");
+            }
+            14 => {
+                self.board.reset_view();
+                wait = 0.1;
+            }
+            15 => {
                 self.apply(Action::OpenOptions, ctx, now);
                 self.apply(Action::SetDark(true), ctx, now);
                 wait = 0.3;
             }
-            12 => self.snap(ctx, &t, "4-options-sombre"),
-            13 => {
+            16 => self.snap(ctx, &t, "4-options-sombre"),
+            17 => {
                 self.apply(Action::CloseOptions, ctx, now);
                 let before = self.level.remaining();
                 self.test_click(true, now);
                 t.log.push(format!("Flèche libre : restantes {before} -> {}", self.level.remaining()));
                 wait = 0.14;
             }
-            14 => self.snap(ctx, &t, "5-sortie-sombre"),
-            15 => {
+            18 => {
+                self.snap(ctx, &t, "5-sortie-sombre");
+                t.log.push(format!("Barre de progression : {} %", (self.progress_to * 100.0 + 0.001).floor() as i32));
+            }
+            19 => {
                 if self.level.remaining() > 0 {
                     self.test_click(true, now);
                     wait = 0.04;
@@ -1195,7 +1265,7 @@ impl App {
                     wait = 1.1;
                 }
             }
-            16 => {
+            20 => {
                 self.snap(ctx, &t, "6-victoire");
                 t.log.push(format!(
                     "Victoire affichée : {}, niveau suivant = {}, record du niveau 1 = {} étoiles (attendu 2), débloqué = {} (attendu 2)",
@@ -1205,51 +1275,51 @@ impl App {
                     self.s.unlocked[0]
                 ));
             }
-            17 => {
+            21 => {
                 self.load_level(false);
                 self.apply(Action::OpenLevels, ctx, now);
                 wait = 0.3;
             }
-            18 => {
+            22 => {
                 self.snap(ctx, &t, "6-niveaux-sombre");
                 t.log.push(format!("Écran des niveaux : {}, {}", b(self.card == Card::Levels), self.levels_summary()));
             }
-            19 => {
+            23 => {
                 self.apply(Action::PickLevel(1), ctx, now);
                 wait = 0.2;
             }
-            20 => {
+            24 => {
                 t.log.push(format!("Niveau choisi dans la grille : {} (attendu 1)", self.level_number));
                 self.s.levels[0] = 3;
                 self.load_level(false);
                 wait = 0.4;
             }
-            21 => self.snap(ctx, &t, "7-silhouette-sombre"),
-            22 => {
+            25 => self.snap(ctx, &t, "7-silhouette-sombre"),
+            26 => {
                 self.apply(Action::SetDark(false), ctx, now);
                 self.s.difficulty = 4;
                 self.s.levels[4] = 6;
                 self.load_level(false);
                 wait = 0.4;
             }
-            23 => self.snap(ctx, &t, "8-expert-clair"),
-            24 | 25 => {
+            27 => self.snap(ctx, &t, "8-expert-clair"),
+            28 | 29 => {
                 self.test_click(false, now);
                 wait = 0.12;
             }
-            26 => {
+            30 => {
                 self.test_click(false, now);
                 wait = 0.75;
             }
-            27 => {
+            31 => {
                 self.snap(ctx, &t, "9-plus-de-vies");
                 t.log.push(format!("Plus de vies affiché : {}", b(self.card == Card::Fail)));
             }
-            28 => {
+            32 => {
                 self.undo();
                 wait = 0.2;
             }
-            29 => {
+            33 => {
                 t.log.push(format!(
                     "Annulation depuis la carte : vies={} (attendu 1), carte fermée = {}",
                     self.lives,
@@ -1336,6 +1406,7 @@ impl eframe::App for App {
             }
         }
         self.keys(&ctx, &mut actions);
+        self.update_progress(&ctx, now);
 
         egui::Panel::top("barre")
             .exact_size(70.0)

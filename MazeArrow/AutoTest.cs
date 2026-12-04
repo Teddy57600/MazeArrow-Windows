@@ -50,9 +50,22 @@ public partial class MainWindow
             Undo();
             log.Add($"Seconde annulation refusée : vies={_lives} (attendu 2), erreurs={_errors} (attendu 1)");
 
+            var best = _level.BestHint(out int frees, out int awaited);
+            log.Add($"Meilleur indice : flèche {best?.Id ?? -1}, en libère {frees}, attendue par {awaited}");
             log.Add($"Indice trouvé : {Board.ShowHint()}");
             await Task.Delay(250);
             Snap(dir, "3-indice");
+
+            // Vue zoomée et poussée hors de l'écran : l'indice doit la ramener sur la flèche.
+            Board.SetView(4, 2000, 1500);
+            await Task.Delay(100);
+            log.Add($"Vue déplacée : indice visible = {Board.HintInView} (attendu False)");
+            Board.ShowHint();
+            await Task.Delay(600);
+            log.Add($"Indice recentré : visible = {Board.HintInView} (attendu True)");
+            Snap(dir, "3b-indice-recentre");
+            Board.ResetView();
+            await Task.Delay(100);
 
             OpenOptions();
             ThemeDark.IsChecked = true;
@@ -65,6 +78,7 @@ public partial class MainWindow
             await Task.Delay(140);
             Snap(dir, "5-sortie-sombre");
             log.Add($"Flèche libre : restantes {before} -> {_level.Remaining}");
+            log.Add($"Barre de progression : {(int)Math.Floor(_progress * 100 + 0.001)} %");
 
             while (_level.Remaining > 0)
             {

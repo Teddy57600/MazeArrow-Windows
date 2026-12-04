@@ -53,6 +53,49 @@ public sealed class Level
         return null;
     }
 
+    /// <summary>
+    /// Flèche libre la plus utile à sortir : celle qui libère le plus de flèches d'un coup, puis celle
+    /// que le plus de flèches attendent, puis la première. Null si aucune flèche ne peut sortir.
+    /// <paramref name="frees"/> = flèches dont elle est le seul obstacle ;
+    /// <paramref name="awaited"/> = flèches dont elle coupe la trajectoire.
+    /// </summary>
+    public Arrow? BestHint(out int frees, out int awaited)
+    {
+        int n = Arrows.Count;
+        var freed = new int[n];
+        var waiting = new int[n];
+        var isFree = new bool[n];
+        var seen = new List<int>();
+        foreach (var a in Arrows)
+        {
+            if (a.Removed) continue;
+            seen.Clear();
+            int x = a.Head.X + a.Dx, y = a.Head.Y + a.Dy;
+            while (InBounds(x, y))
+            {
+                int id = Owner[x, y];
+                if (id >= 0 && !seen.Contains(id)) seen.Add(id);
+                x += a.Dx;
+                y += a.Dy;
+            }
+            if (seen.Count == 0) isFree[a.Id] = true;
+            if (seen.Count == 1) freed[seen[0]]++;
+            foreach (int id in seen) waiting[id]++;
+        }
+
+        Arrow? best = null;
+        foreach (var a in Arrows)
+        {
+            if (!isFree[a.Id]) continue;
+            if (best == null || freed[a.Id] > freed[best.Id]
+                || (freed[a.Id] == freed[best.Id] && waiting[a.Id] > waiting[best.Id]))
+                best = a;
+        }
+        frees = best == null ? 0 : freed[best.Id];
+        awaited = best == null ? 0 : waiting[best.Id];
+        return best;
+    }
+
     public void Remove(Arrow a)
     {
         a.Removed = true;

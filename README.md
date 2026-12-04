@@ -67,7 +67,10 @@ The executables are not code-signed, so Windows SmartScreen may show a warning o
 - **Five difficulty settings**: progressive (the default), easy, medium, hard and expert, each with
   its own progress.
 - **Two error modes**: three lives per level, or a zen mode with no lives.
-- **Unlimited hints**, plus a preview of any arrow's path while the right mouse button is held.
+- **Unlimited, useful hints**: the hint points at the arrow that frees the most other arrows, and
+  brings it back into view when the board is zoomed or panned away. A preview of any arrow's path
+  is also shown while the right mouse button is held.
+- **Level progress bar** under the top bar: it fills up as the arrows leave the board.
 - **Light and dark themes**, with coloured or single-colour arrows.
 - **Zoom and pan** for large boards.
 - **Stars and time** at the end of each level, based on the number of mistakes.
@@ -98,7 +101,7 @@ The executables are not code-signed, so Windows SmartScreen may show a warning o
 | Zoom | Mouse wheel |
 | Pan | Drag with the left mouse button |
 | Reset the view | `0` or `Home` |
-| Hint | `H` |
+| Hint (the arrow that frees the most others) | `H` |
 | Undo the last mistake (once per level) | `Ctrl+Z` |
 | Restart the level | `R` |
 | Choose a level | `N`, or click the level name |

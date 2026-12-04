@@ -45,6 +45,12 @@ public sealed class BoardView : FrameworkElement
     Point _downPos;
     Vector _panAtDown;
 
+    // Recentrage animé sur la flèche de l'indice
+    const double PanDuration = 0.35;
+    bool _panning;
+    Vector _panFrom, _panTo;
+    double _panStart;
+
     public bool InputEnabled { get; set; } = true;
     public bool Colored { get; set; } = true;
 
@@ -73,6 +79,7 @@ public sealed class BoardView : FrameworkElement
         _hover = _hint = _guide = _coach = null;
         _zoom = 1;
         _pan = default;
+        _panning = false;
         _children.Clear();
         _children.Add(_bg);
         _vis = new Vis[level.Arrows.Count];
@@ -89,6 +96,7 @@ public sealed class BoardView : FrameworkElement
     {
         _zoom = 1;
         _pan = default;
+        _panning = false;
         Relayout();
     }
 
@@ -112,18 +120,70 @@ public sealed class BoardView : FrameworkElement
         if (arrow != null) StartTicking();
     }
 
-    /// <summary>Met en évidence une flèche qui peut sortir. Renvoie false s'il n'y en a pas.</summary>
+    /// <summary>
+    /// Met en évidence la flèche la plus utile à sortir (celle qui en libère le plus) et ramène la vue
+    /// sur elle si elle n'est pas entièrement visible. Renvoie false si aucune flèche ne peut sortir.
+    /// </summary>
     public bool ShowHint()
     {
         if (_level == null) return false;
-        var free = _level.Arrows.Where(a => !a.Removed && _level.FirstBlocker(a, out _) == null).ToList();
-        if (free.Count == 0) return false;
+        var best = _level.BestHint(out _, out _);
+        if (best == null) return false;
         var old = _hint;
-        _hint = free[Random.Shared.Next(free.Count)];
+        _hint = best;
         _hintUntil = Now + 2.4;
-        if (old != null) DrawArrow(old);
+        if (old != null && old != best) DrawArrow(old);
+        BringIntoView(best);
         StartTicking();
         return true;
+    }
+
+    /// <summary>Déplace la vue, en douceur, pour que la flèche soit entièrement visible.</summary>
+    const double ViewMargin = 24; // un peu moins que Pad : un plateau non déplacé est toujours « visible »
+
+    /// <summary>La flèche tient-elle entièrement dans la vue ? p0 et p1 = coins de son rectangle à l'écran.</summary>
+    bool IsInView(Arrow a, out Point p0, out Point p1)
+    {
+        int x0 = a.Cells.Min(c => c.X), x1 = a.Cells.Max(c => c.X) + 1;
+        int y0 = a.Cells.Min(c => c.Y), y1 = a.Cells.Max(c => c.Y) + 1;
+        p0 = ToScreen(x0, y0);
+        p1 = ToScreen(x1, y1);
+        return p0.X >= ViewMargin && p1.X <= ActualWidth - ViewMargin
+            && p0.Y >= _topInset + ViewMargin && p1.Y <= ActualHeight - ViewMargin;
+    }
+
+    /// <summary>Pour le parcours automatique : la flèche de l'indice est-elle entièrement visible ?</summary>
+    public bool HintInView => _hint != null && IsInView(_hint, out _, out _);
+
+    /// <summary>Pour le parcours automatique : impose un zoom et un décalage de la vue.</summary>
+    public void SetView(double zoom, double panX, double panY)
+    {
+        _zoom = Math.Clamp(zoom, 1, 6);
+        _pan = new Vector(panX, panY);
+        _panning = false;
+        Relayout();
+    }
+
+    void BringIntoView(Arrow a)
+    {
+        const double margin = ViewMargin;
+        if (IsInView(a, out Point p0, out Point p1)) return;
+
+        Vector target = default; // sans zoom, le plateau entier tient dans la vue : on le remet en place
+        if (_zoom > 1)
+        {
+            // Une flèche plus grande que la vue est centrée sur sa tête plutôt que sur son milieu.
+            bool fits = p1.X - p0.X <= ActualWidth - 2 * margin && p1.Y - p0.Y <= ActualHeight - _topInset - 2 * margin;
+            Point focus = fits
+                ? new Point((p0.X + p1.X) / 2, (p0.Y + p1.Y) / 2)
+                : ToScreen(a.Head.X + 0.5, a.Head.Y + 0.5);
+            var center = new Point(ActualWidth / 2, _topInset + (ActualHeight - _topInset) / 2);
+            target = _pan + (center - focus);
+        }
+        _panFrom = _pan;
+        _panTo = target;
+        _panStart = Now;
+        _panning = true;
     }
 
     // ---------- Mise en page ----------
@@ -317,6 +377,20 @@ public sealed class BoardView : FrameworkElement
     {
         if (_level == null) { StopTicking(); return; }
         double now = Now;
+        if (_panning)
+        {
+            double t = (now - _panStart) / PanDuration;
+            if (t >= 1)
+            {
+                _pan = _panTo;
+                _panning = false;
+            }
+            else
+            {
+                _pan = _panFrom + (_panTo - _panFrom) * (1 - Math.Pow(1 - t, 3));
+            }
+            Relayout();
+        }
         for (int i = _anims.Count - 1; i >= 0; i--)
         {
             var an = _anims[i];
@@ -368,7 +442,7 @@ public sealed class BoardView : FrameworkElement
             DrawArrow(c);
         }
 
-        if (_anims.Count == 0 && !flashing && _hint == null && _coach == null) StopTicking();
+        if (_anims.Count == 0 && !flashing && _hint == null && _coach == null && !_panning) StopTicking();
     }
 
     /// <summary>Même effet qu'un clic de souris sur la flèche.</summary>
@@ -437,6 +511,7 @@ public sealed class BoardView : FrameworkElement
     {
         _down = true;
         _dragging = false;
+        _panning = false; // le joueur reprend la main sur la vue
         _downPos = e.GetPosition(this);
         _panAtDown = _pan;
         CaptureMouse();
@@ -470,6 +545,7 @@ public sealed class BoardView : FrameworkElement
     protected override void OnMouseWheel(MouseWheelEventArgs e)
     {
         if (_level == null) return;
+        _panning = false;
         var p = e.GetPosition(this);
         double wx = (p.X - _origin.X) / _scale, wy = (p.Y - _origin.Y) / _scale;
         _zoom = Math.Clamp(_zoom * (e.Delta > 0 ? 1.18 : 1 / 1.18), 1, 6);

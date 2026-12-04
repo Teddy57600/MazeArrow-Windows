@@ -6,6 +6,7 @@ using System.Windows.Controls;
 using System.Windows.Input;
 using System.Windows.Interop;
 using System.Windows.Media;
+using System.Windows.Media.Animation;
 using System.Windows.Threading;
 using MazeArrow.Game;
 
@@ -14,6 +15,7 @@ namespace MazeArrow;
 public partial class MainWindow : Window
 {
     const int PageSize = 50;
+    const double ProgressDuration = 0.25;
 
     readonly Settings _s;
     readonly Stopwatch _sw = new();
@@ -22,6 +24,7 @@ public partial class MainWindow : Window
     Level _level = null!;
     int _lives, _errors, _combo, _levelNumber;
     double _elapsedBase, _lastRemoveAt;
+    double _progress = -1; // valeur affichée par la barre de progression ; -1 = à placer sans animation
     bool _finished, _loadingOptions, _undoUsed;
 
     /// <summary>Étape du tutoriel : 0 = pas de tutoriel, 1 à 3 = étapes guidées, 4 = fin libre.</summary>
@@ -113,6 +116,7 @@ public partial class MainWindow : Window
             ? $"{_level.DifficultyName}  ·  {_level.ShapeName}  ·  difficulté progressive"
             : $"{_level.DifficultyName}  ·  {_level.ShapeName}";
         ZenText.Text = "Mode zen";
+        _progress = -1; // nouvelle partie : la barre se place sans animation
         UpdateHud();
         _sw.Restart();
         _timer.Start();
@@ -264,6 +268,7 @@ public partial class MainWindow : Window
         SubText.Text = "Trois étapes pour apprendre les règles";
         ZenText.Text = "Entraînement";
         TutorialBanner.Visibility = Visibility.Visible;
+        _progress = -1;
         UpdateHud();
         UpdateTime();
         SetTutorialStep(1);
@@ -315,6 +320,23 @@ public partial class MainWindow : Window
         UndoPill.Visibility = _tutorial == 0 && !_undoUsed && _errors > 0 && !_finished
             ? Visibility.Visible
             : Visibility.Collapsed;
+        UpdateProgress();
+    }
+
+    /// <summary>Part des flèches déjà sorties, de 0 à 1.</summary>
+    double Progress => _level.Arrows.Count == 0 ? 0 : 1 - (double)_level.Remaining / _level.Arrows.Count;
+
+    /// <summary>Barre de progression : elle avance en douceur à chaque flèche sortie.</summary>
+    void UpdateProgress()
+    {
+        double value = Progress;
+        if (value == _progress) return;
+        bool animate = _progress >= 0;
+        _progress = value;
+        ProgressScale.BeginAnimation(ScaleTransform.ScaleXProperty, animate
+            ? new DoubleAnimation(value, TimeSpan.FromSeconds(ProgressDuration)) { EasingFunction = new CubicEase { EasingMode = EasingMode.EaseOut } }
+            : null);
+        if (!animate) ProgressScale.ScaleX = value;
     }
 
     void UpdateTime() => TimeText.Text = FormatTime(Elapsed);

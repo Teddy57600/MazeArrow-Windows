@@ -82,6 +82,32 @@ public static class SelfTest
         }
         int tfree = tutorial.Arrows.Count(a => tutorial.FirstBlocker(a, out _) == null);
         sb.AppendLine($"  empreinte Tutoriel = {tp:X16} ({tutorial.Arrows.Count} flèches, {tfree} libres)");
+
+        // Indices : chaque niveau est vidé en ne suivant que l'indice proposé.
+        ulong hp = 14695981039346656037UL;
+        void HMix(int v)
+        {
+            for (int b = 0; b < 4; b++)
+            {
+                hp ^= (byte)(v >> (8 * b));
+                hp *= 1099511628211UL;
+            }
+        }
+        int hintLevels = 0, hintFailures = 0;
+        for (int diff = 0; diff <= 4; diff++)
+            for (int n = 1; n <= 30; n++)
+            {
+                var level = LevelFactory.Create(diff, n);
+                while (level.BestHint(out int frees, out int awaited) is { } a)
+                {
+                    HMix(a.Id); HMix(frees); HMix(awaited);
+                    level.Remove(a);
+                }
+                hintLevels++;
+                if (level.Remaining > 0) hintFailures++;
+            }
+        failures += hintFailures;
+        sb.AppendLine($"  empreinte Indices = {hp:X16} ({hintLevels} niveaux, {hintFailures} non vidés)");
         sb.AppendLine(failures == 0 ? "OK : tous les niveaux sont résolubles." : $"ÉCHEC : {failures} niveaux non résolubles.");
         return sb.ToString();
     }

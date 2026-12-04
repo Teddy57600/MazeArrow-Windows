@@ -90,6 +90,56 @@ impl Level {
         !self.arrows[id].removed && self.first_blocker(id).0.is_none()
     }
 
+    /// Flèche libre la plus utile à sortir : celle qui libère le plus de flèches d'un coup, puis
+    /// celle que le plus de flèches attendent, puis la première. `None` si aucune ne peut sortir.
+    /// Renvoie (flèche, flèches dont elle est le seul obstacle, flèches dont elle coupe la trajectoire).
+    pub fn best_hint(&self) -> Option<(usize, i32, i32)> {
+        let n = self.arrows.len();
+        let mut freed = vec![0i32; n];
+        let mut waiting = vec![0i32; n];
+        let mut is_free = vec![false; n];
+        let mut seen: Vec<usize> = Vec::new();
+        for a in &self.arrows {
+            if a.removed {
+                continue;
+            }
+            seen.clear();
+            let (mut x, mut y) = (a.head().x + a.dx, a.head().y + a.dy);
+            while self.in_bounds(x, y) {
+                let o = self.owner[self.idx(x, y)];
+                if o >= 0 && !seen.contains(&(o as usize)) {
+                    seen.push(o as usize);
+                }
+                x += a.dx;
+                y += a.dy;
+            }
+            if seen.is_empty() {
+                is_free[a.id] = true;
+            }
+            if seen.len() == 1 {
+                freed[seen[0]] += 1;
+            }
+            for &id in &seen {
+                waiting[id] += 1;
+            }
+        }
+
+        let mut best: Option<usize> = None;
+        for id in 0..n {
+            if !is_free[id] {
+                continue;
+            }
+            let better = match best {
+                None => true,
+                Some(b) => freed[id] > freed[b] || (freed[id] == freed[b] && waiting[id] > waiting[b]),
+            };
+            if better {
+                best = Some(id);
+            }
+        }
+        best.map(|b| (b, freed[b], waiting[b]))
+    }
+
     pub fn remove(&mut self, id: usize) {
         self.arrows[id].removed = true;
         for i in 0..self.arrows[id].cells.len() {
@@ -705,6 +755,33 @@ pub fn selftest() -> String {
     fingerprint(&mut print, &tutorial);
     let free = (0..tutorial.arrows.len()).filter(|&i| tutorial.is_free(i)).count();
     let _ = writeln!(out, "  empreinte Tutoriel = {:016X} ({} flèches, {} libres)", print, tutorial.arrows.len(), free);
+
+    // Indices : chaque niveau est vidé en ne suivant que l'indice proposé.
+    let mut print: u64 = 14_695_981_039_346_656_037;
+    let mut mix = |v: i32| {
+        for b in v.to_le_bytes() {
+            print ^= b as u64;
+            print = print.wrapping_mul(1_099_511_628_211);
+        }
+    };
+    let (mut hint_levels, mut hint_failures) = (0, 0);
+    for diff in 0..=4usize {
+        for n in 1..=30 {
+            let mut level = create_level(diff, n);
+            while let Some((id, frees, awaited)) = level.best_hint() {
+                mix(id as i32);
+                mix(frees);
+                mix(awaited);
+                level.remove(id);
+            }
+            hint_levels += 1;
+            if level.remaining() > 0 {
+                hint_failures += 1;
+            }
+        }
+    }
+    failures += hint_failures;
+    let _ = writeln!(out, "  empreinte Indices = {:016X} ({} niveaux, {} non vidés)", print, hint_levels, hint_failures);
     if failures == 0 {
         out.push_str("OK : tous les niveaux sont résolubles.\n");
     } else {
