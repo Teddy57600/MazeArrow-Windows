@@ -4,8 +4,8 @@ fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     let mut res = winresource::WindowsResource::new();
     res.set_icon("assets/MazeArrow.ico");
-    res.set("ProductName", "MazeArrow (Rust)");
-    res.set("FileDescription", "MazeArrow (Rust)");
+    res.set("ProductName", "MazeArrow");
+    res.set("FileDescription", "MazeArrow");
     res.set("LegalCopyright", "MazeArrow");
     res.compile().expect("ressources Windows");
 }

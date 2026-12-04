@@ -1,4 +1,4 @@
-//! MazeArrow, version Rust (egui) : casse-tête de flèches à faire sortir dans le bon ordre.
+//! MazeArrow : casse-tête de flèches à faire sortir dans le bon ordre.
 #![windows_subsystem = "windows"]
 
 mod app;
@@ -15,13 +15,13 @@ use settings::Settings;
 fn main() -> eframe::Result {
     let args: Vec<String> = std::env::args().skip(1).collect();
 
-    // Vérification interne : MazeArrowRust.exe --selftest <fichier de rapport>
+    // Vérification interne : MazeArrow.exe --selftest <fichier de rapport>
     if args.len() == 2 && args[0] == "--selftest" {
         let _ = std::fs::write(&args[1], game::selftest());
         return Ok(());
     }
 
-    // Parcours automatique de l'interface : MazeArrowRust.exe --autotest <dossier de captures>
+    // Parcours automatique de l'interface : MazeArrow.exe --autotest <dossier de captures>
     let mut autotest = None;
     let settings = if args.len() == 2 && args[0] == "--autotest" {
         let dir = std::path::PathBuf::from(&args[1]);

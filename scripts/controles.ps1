@@ -1,4 +1,4 @@
-# Les contrôles à relancer après une modification, sur l'exécutable réel (dist\MazeArrowRust.exe) :
+# Les contrôles à relancer après une modification, sur l'exécutable réel (dist\MazeArrow.exe) :
 #   1. --selftest : les niveaux se vident tous, et leurs empreintes sont celles de scripts\reference ;
 #   2. --autotest : le journal du parcours de l'interface est celui de scripts\reference ;
 #   3. test-fenetre.ps1 : la fenêtre retrouve sa place et F11 bascule le plein écran.
@@ -8,11 +8,11 @@
 #                                    (après un changement voulu du générateur ou du parcours)
 param([string]$Exe = '', [switch]$MajReference)
 $root = Split-Path $PSScriptRoot -Parent
-if (-not $Exe) { $Exe = Join-Path $root 'dist\MazeArrowRust.exe' }
+if (-not $Exe) { $Exe = Join-Path $root 'dist\MazeArrow.exe' }
 $res = Join-Path $root 'resultats'
 $ref = Join-Path $PSScriptRoot 'reference'
 New-Item -ItemType Directory -Force $res, $ref, (Join-Path $res 'autotest') | Out-Null
-if (Get-Process MazeArrowRust -ErrorAction SilentlyContinue) { throw 'MazeArrowRust tourne déjà : fermez-le avant ces contrôles.' }
+if (Get-Process MazeArrow -ErrorAction SilentlyContinue) { throw 'MazeArrow tourne déjà : fermez-le avant ces contrôles.' }
 $ok = $true
 
 function Compare-Reference([string]$Nom, [string[]]$Lignes) {

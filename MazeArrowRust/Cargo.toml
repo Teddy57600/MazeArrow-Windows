@@ -1,11 +1,11 @@
 [package]
 name = "mazearrow"
-version = "1.2.0"
+version = "1.2.1"
 edition = "2024"
 description = "Casse-tête de flèches : faites-les sortir dans le bon ordre."
 
 [[bin]]
-name = "MazeArrowRust"
+name = "MazeArrow"
 path = "src/main.rs"
 
 [dependencies]

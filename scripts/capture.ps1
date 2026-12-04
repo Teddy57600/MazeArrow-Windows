@@ -1,5 +1,5 @@
 # Capture la fenêtre du jeu (déjà lancé) dans resultats\<Nom>.png
-param([string]$Nom = 'capture', [string]$Processus = 'MazeArrowRust')
+param([string]$Nom = 'capture', [string]$Processus = 'MazeArrow')
 Add-Type -AssemblyName System.Drawing
 Add-Type @'
 using System;

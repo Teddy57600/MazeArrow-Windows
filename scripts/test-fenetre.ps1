@@ -1,7 +1,7 @@
 # Vérifie sur l'exécutable réel que la fenêtre retrouve sa taille et sa position, et que F11
 # bascule le plein écran. Le fichier de progression de l'utilisateur est sauvegardé puis restauré.
-#   .\test-fenetre.ps1                          dist\MazeArrowRust.exe
-param([string]$Processus = 'MazeArrowRust', [string]$Exe = '')
+#   .\test-fenetre.ps1                          dist\MazeArrow.exe
+param([string]$Processus = 'MazeArrow', [string]$Exe = '')
 $root = Split-Path $PSScriptRoot -Parent
 if (-not $Exe) { $Exe = Join-Path $root "dist\$Processus.exe" }
 $settings = Join-Path $env:APPDATA 'MazeArrow\settings.json'

@@ -16,7 +16,7 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::{Duration, Instant};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
-pub const TITLE: &str = concat!("MazeArrow (Rust) ", env!("CARGO_PKG_VERSION"));
+pub const TITLE: &str = concat!("MazeArrow ", env!("CARGO_PKG_VERSION"));
 
 const PAGE_SIZE: i32 = 50;
 const PROGRESS_DURATION: f64 = 0.25;
@@ -983,7 +983,7 @@ impl App {
             ui.painter().text(
                 pos2(ui.max_rect().left(), footer.response.rect.center().y),
                 Align2::LEFT_CENTER,
-                format!("MazeArrow (Rust) — version {VERSION}"),
+                format!("MazeArrow — version {VERSION}"),
                 regular(12.5),
                 th.subtext,
             );
