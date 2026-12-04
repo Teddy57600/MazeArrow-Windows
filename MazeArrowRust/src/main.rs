@@ -3,6 +3,7 @@
 
 mod app;
 mod board;
+mod confetti;
 mod game;
 mod settings;
 mod sounds;

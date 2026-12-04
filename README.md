@@ -71,6 +71,8 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Light and dark themes**, with coloured or single-colour arrows.
 - **Zoom and pan** for large boards.
 - **Stars and time** at the end of each level, based on the number of mistakes.
+- **Victory animation**: a burst of confetti when the board is cleared, and stars that light up
+  one by one.
 - **Automatic save**: a level in progress is restored on the next launch.
 - **Window memory**: size, position, maximized state and full screen are restored on the next launch.
 - **Single instance**: launching the game twice brings the existing window to the front.

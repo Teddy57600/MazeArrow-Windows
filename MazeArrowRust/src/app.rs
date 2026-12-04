@@ -2,13 +2,14 @@
 //! niveaux), sauvegarde et mémorisation de la fenêtre.
 
 use crate::board::{Board, BoardEvent};
+use crate::confetti::Confetti;
 use crate::game::{self, Level};
 use crate::settings::{LevelRecord, SavedGame, Settings, WindowPlacement, record_key};
 use crate::sounds;
 use crate::theme::{Theme, mix};
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Key, Layout, Margin, Rect, Sense, Stroke,
-    StrokeKind, UiBuilder, Vec2, pos2, vec2,
+    StrokeKind, UiBuilder, Vec2, emath::TSTransform, pos2, vec2,
 };
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -20,6 +21,9 @@ pub const TITLE: &str = concat!("MazeArrow ", env!("CARGO_PKG_VERSION"));
 
 const PAGE_SIZE: i32 = 50;
 const PROGRESS_DURATION: f64 = 0.25;
+/// Étoiles de la carte de victoire : décalage entre deux étoiles et durée d'apparition, en secondes.
+const STAR_STAGGER: f32 = 0.22;
+const STAR_POP: f32 = 0.42;
 
 const ICON_HEART: &str = "\u{EB52}";
 const ICON_STAR: &str = "\u{E735}";
@@ -173,6 +177,10 @@ pub struct App {
     pending_card: Option<(f64, Card)>,
     win_stars: i32,
     win_lines: [String; 2],
+    /// Instant où la carte de victoire est apparue : ses étoiles s'allument une à une.
+    win_shown_at: f64,
+    /// Confettis de la victoire, tant qu'ils volent.
+    confetti: Option<Confetti>,
     /// Étape du tutoriel : 0 = pas de tutoriel, 1 à 3 = étapes guidées, 4 = fin libre.
     tutorial: u8,
     tutorial_end_at: Option<f64>,
@@ -217,6 +225,8 @@ impl App {
             pending_card: None,
             win_stars: 0,
             win_lines: [String::new(), String::new()],
+            win_shown_at: 0.0,
+            confetti: None,
             tutorial: 0,
             tutorial_end_at: None,
             progress_from: 0.0,
@@ -295,6 +305,7 @@ impl App {
         self.board.input_enabled = true;
         self.card = Card::None;
         self.pending_card = None;
+        self.confetti = None;
         self.progress_to = -1.0; // nouvelle partie : la barre se place sans animation
         self.clock.restart(base);
     }
@@ -397,6 +408,7 @@ impl App {
             format!("{} étoiles au total", self.s.total_stars),
         ];
         self.pending_card = Some((now + 0.52, Card::Win));
+        self.confetti = Some(Confetti::new(number * 31 + diff as i32, now));
     }
 
     /// Annule la dernière erreur : la vie et l'étoile sont rendues. Une seule fois par niveau.
@@ -455,6 +467,7 @@ impl App {
     fn start_tutorial(&mut self) {
         self.card = Card::None;
         self.pending_card = None;
+        self.confetti = None;
         self.tutorial_end_at = None;
         self.level = game::create_tutorial();
         self.lives = 3;
@@ -885,18 +898,27 @@ impl App {
                 label(ui, "Niveau terminé", semibold(26.0), th.text);
                 ui.add_space(12.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(178.0, 56.0), Sense::hover());
-                let star = |x: f32, size: f32, on: bool| {
-                    ui.painter().text(
-                        pos2(rect.left() + x, rect.top()),
-                        Align2::CENTER_TOP,
-                        ICON_STAR,
-                        icons(size),
-                        if on { th.star } else { th.button_hover },
-                    );
+                // Chaque étoile gagnée s'allume à son tour, en grossissant un peu trop avant de se poser.
+                let since = (ui.input(|i| i.time) - self.win_shown_at) as f32;
+                let star = |index: usize, x: f32, size: f32, on: bool| {
+                    let galley = ui.painter().layout_no_wrap(ICON_STAR.to_owned(), icons(size), Color32::PLACEHOLDER);
+                    let pos = pos2(rect.left() + x - galley.size().x / 2.0, rect.top());
+                    ui.painter().galley(pos, galley.clone(), th.button_hover);
+                    let t = (since - index as f32 * STAR_STAGGER) / STAR_POP;
+                    if on && t > 0.0 {
+                        let scale = ease_out_back(t.min(1.0));
+                        let center = pos + galley.size() / 2.0;
+                        let mut shape = egui::Shape::galley(pos, galley, th.star);
+                        shape.transform(TSTransform::new(center.to_vec2() * (1.0 - scale), scale));
+                        ui.painter().add(shape);
+                    }
+                    if on && t < 1.0 {
+                        ui.ctx().request_repaint();
+                    }
                 };
-                star(28.0, 46.0, true);
-                star(89.0, 56.0, self.win_stars >= 2);
-                star(150.0, 46.0, self.win_stars >= 3);
+                star(0, 28.0, 46.0, true);
+                star(1, 89.0, 56.0, self.win_stars >= 2);
+                star(2, 150.0, 46.0, self.win_stars >= 3);
                 ui.add_space(12.0);
                 label(ui, &self.win_lines[0], regular(14.5), th.subtext);
                 label(ui, &self.win_lines[1], regular(14.5), th.subtext);
@@ -1405,6 +1427,9 @@ impl eframe::App for App {
                 };
                 if still_valid {
                     self.card = card;
+                    if card == Card::Win {
+                        self.win_shown_at = now;
+                    }
                 }
             } else {
                 ctx.request_repaint();
@@ -1430,8 +1455,10 @@ impl eframe::App for App {
             .show(ui, |ui| self.top_bar(ui, &mut actions));
 
         let mut events = Vec::new();
+        let mut board_rect = Rect::NOTHING;
         egui::CentralPanel::default().frame(Frame::new().fill(self.theme.bg)).show(ui, |ui| {
             let rect = ui.max_rect();
+            board_rect = rect;
             events = self.board.ui(ui, &mut self.level, &self.theme, now);
             ui.painter().text(
                 pos2(rect.center().x, rect.bottom() - 7.0),
@@ -1474,6 +1501,9 @@ impl eframe::App for App {
             Card::Options => self.options_card(&ctx, &mut actions),
             Card::Levels => self.levels_card(&ctx, &mut actions),
             Card::None => {}
+        }
+        if self.confetti.as_ref().is_some_and(|c| !c.draw(&ctx, board_rect, &self.theme, now)) {
+            self.confetti = None;
         }
         for action in actions {
             self.apply(action, &ctx, now);
@@ -1600,6 +1630,13 @@ fn label(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
 
 fn text_width(ui: &egui::Ui, text: &str, font: FontId) -> f32 {
     ui.painter().layout_no_wrap(text.to_owned(), font, Color32::PLACEHOLDER).size().x
+}
+
+/// Courbe qui dépasse légèrement sa cible avant d'y revenir (0 → 1).
+fn ease_out_back(t: f32) -> f32 {
+    const C1: f32 = 1.70158;
+    let u = t - 1.0;
+    1.0 + (C1 + 1.0) * u * u * u + C1 * u * u
 }
 
 fn format_time(seconds: f64) -> String {
