@@ -103,6 +103,8 @@ enum Action {
     SetZen(bool),
     SetDifficulty(usize),
     SetSpeed(usize),
+    SetReducedMotion(bool),
+    SetHighlightFree(bool),
     PrevLevel,
     SkipLevel,
     SetColored(bool),
@@ -251,6 +253,8 @@ impl App {
             s: settings,
         };
         app.board.colored = app.s.colored;
+        app.board.effects = !app.s.reduced_motion;
+        app.board.breathe = app.s.highlight_free;
         app.board.hover_enabled = app.autotest.is_none();
         app.board.set_min_zoom(app.s.min_zoom as f32);
         app.board.set_rest_zoom(app.s.zoom as f32);
@@ -370,6 +374,9 @@ impl App {
             self.win(now);
         } else {
             sounds::pop(self.combo);
+            if self.combo >= 2 {
+                self.board.show_combo(self.combo + 1, now);
+            }
         }
     }
 
@@ -426,7 +433,9 @@ impl App {
             format!("Niveau {number} en {}, {err}", format_time(elapsed)),
             format!("{} étoiles au total", self.s.total_stars),
         ];
-        self.pending_card = Some((now + 0.52, Card::Win));
+        // Animations complètes : la carte attend la fin de l'onde qui parcourt le plateau.
+        let delay = if self.s.reduced_motion { 0.52 } else { 1.05 };
+        self.pending_card = Some((now + delay, Card::Win));
         self.confetti = Some(Confetti::new(number * 31 + diff as i32, now));
     }
 
@@ -592,6 +601,14 @@ impl App {
             Action::SetSound(on) => {
                 self.s.sound = on;
                 sounds::set_enabled(on);
+            }
+            Action::SetReducedMotion(on) => {
+                self.s.reduced_motion = on;
+                self.board.effects = !on;
+            }
+            Action::SetHighlightFree(on) => {
+                self.s.highlight_free = on;
+                self.board.breathe = on;
             }
             Action::SetMinZoom(min) => {
                 self.s.min_zoom = min as f64;
@@ -1037,12 +1054,45 @@ impl App {
                         actions.push(Action::SkipLevel);
                     }
                 });
-                section(ui, th, "AFFICHAGE ET SON");
-                if let Some(i) = segments(ui, th, &[("Flèches colorées", s.colored), ("Une seule couleur", !s.colored)]) {
+                // Deux réglages courts par ligne, pour que la carte tienne dans la fenêtre.
+                let pair = |ui: &mut egui::Ui, left: (&str, [(&str, bool); 2]), right: (&str, [(&str, bool); 2])| {
+                    let mut picked = (None, None);
+                    ui.horizontal_top(|ui| {
+                        for (side, (title, items)) in [left, right].into_iter().enumerate() {
+                            ui.allocate_ui_with_layout(vec2(214.0, 0.0), Layout::top_down(Align::Min), |ui| {
+                                ui.set_width(214.0);
+                                section(ui, th, title);
+                                let choice = segments(ui, th, &items);
+                                if side == 0 { picked.0 = choice } else { picked.1 = choice }
+                            });
+                            if side == 0 {
+                                ui.add_space(24.0);
+                            }
+                        }
+                    });
+                    picked
+                };
+                let (arrows, free) = pair(
+                    ui,
+                    ("FLÈCHES", [("Colorées", s.colored), ("Une couleur", !s.colored)]),
+                    ("FLÈCHES LIBRES", [("Normales", !s.highlight_free), ("En évidence", s.highlight_free)]),
+                );
+                if let Some(i) = arrows {
                     actions.push(Action::SetColored(i == 0));
                 }
-                if let Some(i) = segments(ui, th, &[("Sons activés", s.sound), ("Sons coupés", !s.sound)]) {
+                if let Some(i) = free {
+                    actions.push(Action::SetHighlightFree(i == 1));
+                }
+                let (sound, motion) = pair(
+                    ui,
+                    ("SONS", [("Activés", s.sound), ("Coupés", !s.sound)]),
+                    ("ANIMATIONS", [("Complètes", !s.reduced_motion), ("Réduites", s.reduced_motion)]),
+                );
+                if let Some(i) = sound {
                     actions.push(Action::SetSound(i == 0));
+                }
+                if let Some(i) = motion {
+                    actions.push(Action::SetReducedMotion(i == 1));
                 }
                 section(ui, th, "ZOOM ARRIÈRE MAXIMAL (MOLETTE)");
                 let current = MIN_ZOOMS.iter().position(|(_, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
@@ -1365,7 +1415,7 @@ impl App {
                     wait = 0.04;
                     advance = false;
                 } else {
-                    wait = 1.1;
+                    wait = 1.7; // onde finale, puis carte et étoiles
                 }
             }
             20 => {

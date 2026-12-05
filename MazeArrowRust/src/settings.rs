@@ -72,6 +72,10 @@ pub struct Settings {
     pub zoom: f64,
     /// Limite basse du zoom arrière, réglable dans les options (1 = pas de réduction).
     pub min_zoom: f64,
+    /// Animations réduites : pas de tracé d'ouverture, de sillage, de pulsation ni d'onde finale.
+    pub reduced_motion: bool,
+    /// Aide visuelle : les flèches qui peuvent sortir respirent doucement.
+    pub highlight_free: bool,
     /// Vrai pendant l'autotest : rien n'est lu ni écrit sur le disque.
     #[serde(skip)]
     pub read_only: bool,
@@ -96,6 +100,8 @@ impl Default for Settings {
             window: None,
             zoom: 1.0,
             min_zoom: 0.4,
+            reduced_motion: false,
+            highlight_free: false,
             read_only: false,
         }
     }

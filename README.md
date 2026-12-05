@@ -83,8 +83,12 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
   A reduced size is kept for the next levels and the next launch; how far the display can shrink
   is set in the options.
 - **Stars and time** at the end of each level, based on the number of mistakes.
-- **Victory animation**: a burst of confetti when the board is cleared, and stars that light up
-  one by one.
+- **Board animations**: the arrows draw themselves when a level opens, leave a fading trail on
+  their way out, and pulse when a move has just freed them; a blocked arrow makes its obstacle
+  jolt; quick moves in a row show a combo counter. They can be reduced in the options, and an
+  optional aid makes the free arrows glow softly.
+- **Victory animation**: a wave runs across the board and its outline lights up, then a burst of
+  confetti, and stars that light up one by one.
 - **Automatic save**: a level in progress is restored on the next launch.
 - **Window memory**: size, position, maximized state and full screen are restored on the next launch.
 - **Single instance**: launching the game twice brings the existing window to the front.

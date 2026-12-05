@@ -3,7 +3,9 @@
 use crate::game::{Arrow, Level};
 use crate::theme::{Theme, mix};
 use eframe::egui::epaint::PathShape;
-use eframe::egui::{self, Color32, CursorIcon, PointerButton, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2};
+use eframe::egui::{
+    self, Align2, Color32, CursorIcon, FontFamily, FontId, PointerButton, Pos2, Rect, Sense, Stroke, Vec2, pos2, vec2,
+};
 use std::f64::consts::PI;
 
 const PAD: f32 = 30.0;
@@ -12,6 +14,16 @@ const CORNER_RADIUS: f32 = 0.34;
 const VIEW_MARGIN: f32 = 24.0; // un peu moins que PAD : un plateau non déplacé est toujours « visible »
 const PAN_DURATION: f64 = 0.35;
 const MAX_ZOOM: f32 = 6.0;
+// Ouverture d'un niveau : les flèches se tracent de la queue à la tête, en vague depuis le centre.
+// Le tout dure moins d'une demi-seconde, et un clic l'interrompt.
+const INTRO_SPREAD: f64 = 0.22;
+const INTRO_DRAW: f64 = 0.18;
+const TRAIL_LENGTH: f64 = 2.5; // sillage d'une flèche qui sort, en cases
+const FREED_DELAY: f64 = 0.1;
+const FREED_PULSE: f64 = 0.5;
+const JOLT: f64 = 0.2;
+const COMBO_TEXT: f64 = 0.8;
+const WAVE: f64 = 0.55; // onde des points à la fin du niveau
 
 #[derive(Clone)]
 struct Vis {
@@ -19,6 +31,13 @@ struct Vis {
     opacity: f32,
     animating: bool,
     flash_until: f64,
+    /// Retard de tracé à l'ouverture du niveau.
+    delay: f64,
+    /// Instant où la flèche est devenue libre (0 = pas de pulsation à montrer).
+    freed_at: f64,
+    /// Sursaut de l'obstacle qu'une flèche vient de heurter : instant et direction du choc.
+    jolt_at: f64,
+    jolt_dir: Vec2,
 }
 
 struct Anim {
@@ -63,6 +82,21 @@ pub struct Board {
     /// Faux pendant le parcours automatique : le curseur de la souris ne doit pas marquer les captures.
     pub hover_enabled: bool,
     pub colored: bool,
+    /// Animations complètes (faux = « animations réduites » des options).
+    pub effects: bool,
+    /// Les flèches libres « respirent » : aide visuelle, en option.
+    pub breathe: bool,
+    /// Flèches qui peuvent sortir, tenu à jour à chaque changement du niveau.
+    free: Vec<bool>,
+    intro_pending: bool,
+    intro: Option<f64>,
+    /// Compteur d'enchaînement affiché près de la dernière sortie : case, valeur, instant.
+    combo: Option<(f64, f64, i32, f64)>,
+    last_exit: (f64, f64),
+    /// Fin du niveau : instant, case d'où part l'onde des points, distance la plus grande.
+    finale: Option<(f64, f64, f64, f64)>,
+    /// Contour de la forme du niveau, en segments (coordonnées en cases).
+    outline: Vec<[(f64, f64); 2]>,
 }
 
 impl Board {
@@ -87,11 +121,65 @@ impl Board {
             input_enabled: true,
             hover_enabled: true,
             colored: true,
+            effects: true,
+            breathe: false,
+            free: Vec::new(),
+            intro_pending: false,
+            intro: None,
+            combo: None,
+            last_exit: (0.0, 0.0),
+            finale: None,
+            outline: Vec::new(),
         }
     }
 
     pub fn set_level(&mut self, level: &Level) {
-        self.vis = vec![Vis { offset: 0.0, opacity: 1.0, animating: false, flash_until: 0.0 }; level.arrows.len()];
+        let (cx, cy) = (level.width as f64 / 2.0, level.height as f64 / 2.0);
+        let far = (cx * cx + cy * cy).sqrt().max(1.0);
+        self.vis = level
+            .arrows
+            .iter()
+            .map(|a| {
+                let (dx, dy) = (a.cells[0].x as f64 + 0.5 - cx, a.cells[0].y as f64 + 0.5 - cy);
+                Vis {
+                    offset: 0.0,
+                    opacity: 1.0,
+                    animating: false,
+                    flash_until: 0.0,
+                    delay: INTRO_SPREAD * (dx * dx + dy * dy).sqrt() / far,
+                    freed_at: 0.0,
+                    jolt_at: 0.0,
+                    jolt_dir: Vec2::ZERO,
+                }
+            })
+            .collect();
+        self.free = (0..level.arrows.len()).map(|i| level.is_free(i)).collect();
+        self.intro_pending = self.effects;
+        self.intro = None;
+        self.combo = None;
+        self.finale = None;
+        self.outline.clear();
+        for y in 0..level.height {
+            for x in 0..level.width {
+                if !level.mask_at(x, y) {
+                    continue;
+                }
+                let (fx, fy) = (x as f64, y as f64);
+                let outside = |nx: i32, ny: i32| !level.in_bounds(nx, ny) || !level.mask_at(nx, ny);
+                if outside(x, y - 1) {
+                    self.outline.push([(fx, fy), (fx + 1.0, fy)]);
+                }
+                if outside(x, y + 1) {
+                    self.outline.push([(fx, fy + 1.0), (fx + 1.0, fy + 1.0)]);
+                }
+                if outside(x - 1, y) {
+                    self.outline.push([(fx, fy), (fx, fy + 1.0)]);
+                }
+                if outside(x + 1, y) {
+                    self.outline.push([(fx + 1.0, fy), (fx + 1.0, fy + 1.0)]);
+                }
+            }
+        }
         self.anims.clear();
         self.hover = None;
         self.hint = None;
@@ -220,6 +308,13 @@ impl Board {
         self.pan_anim = Some((self.pan, target, now));
     }
 
+    /// Affiche « ×n » près de la dernière flèche sortie (enchaînement de sorties rapides).
+    pub fn show_combo(&mut self, n: i32, now: f64) {
+        if self.effects {
+            self.combo = Some((self.last_exit.0, self.last_exit.1, n, now));
+        }
+    }
+
     /// Même effet qu'un clic de souris sur la flèche.
     pub fn click(&mut self, level: &mut Level, id: usize, now: f64) -> Option<BoardEvent> {
         if level.arrows[id].removed {
@@ -240,18 +335,41 @@ impl Board {
                     self.guide = None;
                 }
                 let dist = free as f64 + len as f64 + 1.5;
-                self.anims.push(Anim { id, exit: true, start: now, dist, dur: (0.22 + 0.03 * dist).min(0.95) });
+                let mut dur = (0.22 + 0.03 * dist).min(0.95);
+                let head = level.arrows[id].head();
+                self.last_exit = (head.x as f64 + 0.5, head.y as f64 + 0.5);
+                // Les flèches que cette sortie vient de libérer le signalent par une pulsation.
+                for j in 0..level.arrows.len() {
+                    let free_now = level.is_free(j);
+                    if self.effects && free_now && !self.free[j] {
+                        self.vis[j].freed_at = now + FREED_DELAY;
+                    }
+                    self.free[j] = free_now;
+                }
+                if self.effects && level.remaining() == 0 {
+                    // Dernière flèche : elle part plus lentement, et une onde parcourt les points.
+                    dur *= 1.6;
+                    let far = [(0, 0), (level.width, 0), (0, level.height), (level.width, level.height)]
+                        .iter()
+                        .map(|&(x, y)| {
+                            let (dx, dy) = (x as f64 - self.last_exit.0, y as f64 - self.last_exit.1);
+                            (dx * dx + dy * dy).sqrt()
+                        })
+                        .fold(1.0, f64::max);
+                    self.finale = Some((now, self.last_exit.0, self.last_exit.1, far));
+                }
+                self.anims.push(Anim { id, exit: true, start: now, dist, dur });
                 Some(BoardEvent::Removed)
             }
             Some(b) => {
-                self.anims.push(Anim {
-                    id,
-                    exit: false,
-                    start: now,
-                    dist: free as f64 + 0.4,
-                    dur: 0.28 + 0.02 * free as f64,
-                });
+                let dur = 0.28 + 0.02 * free as f64;
+                self.anims.push(Anim { id, exit: false, start: now, dist: free as f64 + 0.4, dur });
                 self.vis[b].flash_until = now + 0.55;
+                if self.effects {
+                    // L'obstacle sursaute au moment du choc, dans le sens de la flèche qui le heurte.
+                    self.vis[b].jolt_at = now + dur / 2.0;
+                    self.vis[b].jolt_dir = vec2(level.arrows[id].dx as f32, level.arrows[id].dy as f32);
+                }
                 Some(BoardEvent::Blocked)
             }
         }
@@ -315,8 +433,16 @@ impl Board {
                 self.wheel(level, notches, p);
             }
         }
+        if self.intro_pending {
+            self.intro_pending = false;
+            self.intro = Some(now);
+        }
+        if self.intro.is_some_and(|start| now - start > INTRO_SPREAD + INTRO_DRAW) {
+            self.intro = None;
+        }
         if ui.input(|i| i.pointer.primary_pressed()) && response.contains_pointer() {
             self.pan_anim = None; // le joueur reprend la main sur la vue
+            self.intro = None; // et le tracé d'ouverture se termine aussitôt
         }
         if response.dragged_by(PointerButton::Primary) {
             self.pan_anim = None;
@@ -379,8 +505,24 @@ impl Board {
         if self.coach.is_some_and(|c| level.arrows[c].removed) {
             self.coach = None;
         }
-        let flashing = self.vis.iter().any(|v| v.flash_until > now);
-        if !self.anims.is_empty() || flashing || self.hint.is_some() || self.coach.is_some() {
+        if self.combo.is_some_and(|(_, _, _, start)| now - start > COMBO_TEXT) {
+            self.combo = None;
+        }
+        let flashing = self
+            .vis
+            .iter()
+            .any(|v| v.flash_until > now || v.jolt_at + JOLT > now || v.freed_at + FREED_PULSE > now);
+        let ending = self.finale.is_some_and(|(start, ..)| now - start < WAVE + 0.5);
+        let breathing = self.breathe && self.free.iter().any(|f| *f);
+        if !self.anims.is_empty()
+            || flashing
+            || ending
+            || breathing
+            || self.intro.is_some()
+            || self.combo.is_some()
+            || self.hint.is_some()
+            || self.coach.is_some()
+        {
             ui.ctx().request_repaint();
         }
 
@@ -388,8 +530,29 @@ impl Board {
         let r = (self.scale * 0.045).max(1.0);
         for y in 0..level.height {
             for x in 0..level.width {
-                if level.mask_at(x, y) {
-                    painter.circle_filled(self.to_screen(x as f64 + 0.5, y as f64 + 0.5), r, theme.dot);
+                if !level.mask_at(x, y) {
+                    continue;
+                }
+                let (fx, fy) = (x as f64 + 0.5, y as f64 + 0.5);
+                // Fin du niveau : une onde part de la dernière flèche et allume les points au passage.
+                let lit = match self.finale {
+                    Some((start, cx, cy, far)) => {
+                        let d = ((fx - cx) * (fx - cx) + (fy - cy) * (fy - cy)).sqrt();
+                        let front = (now - start) / WAVE * (far + 2.0);
+                        (1.0 - (d - front).abs() / 1.8).max(0.0) as f32
+                    }
+                    None => 0.0,
+                };
+                painter.circle_filled(self.to_screen(fx, fy), r * (1.0 + 0.9 * lit), mix(theme.dot, theme.accent, lit));
+            }
+        }
+        if let Some((start, ..)) = self.finale {
+            // Puis le contour de la forme s'allume, et reste allumé jusqu'au niveau suivant.
+            let shown = ((now - start - 0.3) / 0.35).clamp(0.0, 1.0) as f32;
+            if shown > 0.0 {
+                let stroke = Stroke::new((self.scale * 0.07).max(1.5), mix(theme.bg, theme.accent, 0.6 * shown));
+                for [a, b] in &self.outline {
+                    painter.line_segment([self.to_screen(a.0, a.1), self.to_screen(b.0, b.1)], stroke);
                 }
             }
         }
@@ -397,6 +560,14 @@ impl Board {
             self.draw_arrow(&painter, a, theme, now);
         }
         self.draw_guide(&painter, level, theme);
+        if let Some((x, y, n, start)) = self.combo {
+            let t = ((now - start) / COMBO_TEXT).clamp(0.0, 1.0) as f32;
+            let pop = 1.0 + 0.35 * (1.0 - (t * 5.0).min(1.0));
+            let pos = self.to_screen(x, y) - vec2(0.0, self.scale * (0.7 + 0.9 * t));
+            let font = FontId::new((self.scale * 0.55).clamp(17.0, 30.0) * pop, FontFamily::Name("semibold".into()));
+            let fade = if t < 0.6 { 1.0 } else { 1.0 - (t - 0.6) / 0.4 };
+            painter.text(pos, Align2::CENTER_CENTER, format!("×{n}"), font, theme.star.gamma_multiply(fade));
+        }
         events
     }
 
@@ -406,15 +577,24 @@ impl Board {
             return;
         }
         let n = a.cells.len();
-        let (s0, s1) = (vs.offset, vs.offset + (n - 1) as f64);
-        let mut cells = vec![at(a, s0)];
-        let mut k = s0.floor() as usize + 1;
-        while (k as f64) < s1 && k <= n - 1 {
-            cells.push(at(a, k as f64));
-            k += 1;
+        // Ouverture du niveau : le trait se trace de la queue à la tête, puis la tête apparaît.
+        let grown = match self.intro {
+            Some(start) => ((now - start - vs.delay) / INTRO_DRAW).clamp(0.0, 1.0),
+            None => 1.0,
+        };
+        if grown <= 0.0 {
+            return;
         }
-        cells.push(at(a, s1));
-        let pts: Vec<Pos2> = cells.iter().map(|&(x, y)| self.to_screen(x, y)).collect();
+        let head_size = ease_out_back(((grown - 0.6) / 0.4).clamp(0.0, 1.0) as f32);
+        let (s0, s1) = (vs.offset, vs.offset + (n - 1) as f64 * (grown / 0.6).min(1.0));
+        // Sursaut de l'obstacle heurté
+        let jolt_t = (now - vs.jolt_at) / JOLT;
+        let jolt = if vs.jolt_at > 0.0 && (0.0..1.0).contains(&jolt_t) {
+            vs.jolt_dir * (self.scale * 0.14 * (PI * jolt_t).sin() as f32)
+        } else {
+            Vec2::ZERO
+        };
+        let pts: Vec<Pos2> = path_cells(a, s0, s1).iter().map(|&(x, y)| self.to_screen(x, y) + jolt).collect();
         let end = pts[pts.len() - 1];
         let line = rounded_polyline(&pts, CORNER_RADIUS * self.scale);
 
@@ -434,6 +614,24 @@ impl Board {
         let color = mix(theme.bg, base, vs.opacity);
         let width = self.scale * LINE_WIDTH * if hover { 1.3 } else { 1.0 };
 
+        if self.effects && a.removed && s0 > 0.0 {
+            // Sillage d'une flèche qui sort : le chemin qu'elle vient de quitter, estompé.
+            let trail: Vec<Pos2> =
+                path_cells(a, (s0 - TRAIL_LENGTH).max(0.0), s0).iter().map(|&(x, y)| self.to_screen(x, y)).collect();
+            let faded = mix(theme.bg, base, 0.3 * vs.opacity);
+            stroke_round(painter, rounded_polyline(&trail, CORNER_RADIUS * self.scale), width * 0.55, faded);
+        }
+        let freed_t = (now - vs.freed_at) / FREED_PULSE;
+        if vs.freed_at > 0.0 && (0.0..1.0).contains(&freed_t) && !a.removed {
+            // Flèche qui vient d'être libérée : un halo qui enfle puis s'efface.
+            let glow = mix(theme.bg, base, 0.34 * (1.0 - freed_t) as f32);
+            stroke_round(painter, line.clone(), width * (2.0 + 1.3 * (PI * freed_t).sin() as f32), glow);
+        } else if self.breathe && !a.removed && self.free.get(a.id).copied().unwrap_or(false) && grown >= 1.0 {
+            // Aide visuelle : les flèches libres respirent doucement.
+            let wave = 0.5 + 0.5 * (now * 2.4).sin() as f32;
+            stroke_round(painter, line.clone(), width * 2.0, mix(theme.bg, base, 0.1 + 0.16 * wave));
+        }
+
         if hover || hint || coach {
             let pulsing = hint || coach;
             let pulse = if pulsing { 0.5 + 0.5 * (now * 9.0).sin() as f32 } else { 1.0 };
@@ -452,12 +650,15 @@ impl Board {
 
         let dir = vec2(a.dx as f32, a.dy as f32);
         let perp = vec2(-a.dy as f32, a.dx as f32);
-        let k = if hover { 1.12 } else { 1.0 };
+        if head_size <= 0.0 {
+            return;
+        }
+        let k = if hover { 1.12 } else { 1.0 } * head_size;
         let s = self.scale;
         let triangle = [
             end + dir * (0.42 * s * k),
-            end - dir * (0.10 * s) + perp * (0.30 * s * k),
-            end - dir * (0.10 * s) - perp * (0.30 * s * k),
+            end - dir * (0.10 * s * head_size) + perp * (0.30 * s * k),
+            end - dir * (0.10 * s * head_size) - perp * (0.30 * s * k),
         ];
         painter.add(PathShape::convex_polygon(rounded_polygon(&triangle, width * 0.225), color, Stroke::NONE));
     }
@@ -503,6 +704,26 @@ fn at(a: &Arrow, s: f64) -> (f64, f64) {
     let f = s - i as f64;
     let (p, q) = (a.cells[i], a.cells[i + 1]);
     (p.x as f64 + 0.5 + (q.x - p.x) as f64 * f, p.y as f64 + 0.5 + (q.y - p.y) as f64 * f)
+}
+
+/// Points du trajet de la flèche entre les abscisses s0 et s1 : les deux bouts et les centres de
+/// cases traversés entre eux.
+fn path_cells(a: &Arrow, s0: f64, s1: f64) -> Vec<(f64, f64)> {
+    let n = a.cells.len();
+    let mut cells = vec![at(a, s0)];
+    let mut k = s0.floor() as usize + 1;
+    while (k as f64) < s1 && k <= n - 1 {
+        cells.push(at(a, k as f64));
+        k += 1;
+    }
+    cells.push(at(a, s1));
+    cells
+}
+
+/// Arrivée avec un léger dépassement, pour une apparition qui « rebondit ».
+fn ease_out_back(t: f32) -> f32 {
+    let u = t - 1.0;
+    1.0 + 2.70158 * u * u * u + 1.70158 * u * u
 }
 
 /// Ligne brisée dont les angles sont remplacés par des courbes de Bézier quadratiques.
