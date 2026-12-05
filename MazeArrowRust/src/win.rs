@@ -15,6 +15,7 @@ unsafe extern "system" {
 unsafe extern "system" {
     fn CreateMutexW(attributes: *const c_void, initial_owner: i32, name: *const u16) -> isize;
     fn GetLastError() -> u32;
+    fn GetUserDefaultUILanguage() -> u16;
 }
 
 #[link(name = "winmm")]
@@ -71,6 +72,12 @@ pub fn virtual_screen() -> (f64, f64, f64, f64) {
             GetSystemMetrics(79) as f64,
         )
     }
+}
+
+/// Vrai si la langue d'affichage de Windows, pour cet utilisateur, est le français.
+pub fn system_is_french() -> bool {
+    const LANG_FRENCH: u16 = 0x0C;
+    unsafe { GetUserDefaultUILanguage() & 0x3FF == LANG_FRENCH }
 }
 
 /// Vrai si Windows est réglé sur le mode sombre pour les applications.

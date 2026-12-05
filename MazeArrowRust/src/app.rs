@@ -4,6 +4,7 @@
 use crate::board::{Board, BoardEvent};
 use crate::confetti::Confetti;
 use crate::game::{self, Level};
+use crate::lang::{self, t};
 use crate::settings::{LevelRecord, SavedGame, Settings, WindowPlacement};
 use crate::sounds;
 use crate::theme::{Theme, mix};
@@ -25,7 +26,9 @@ const PROGRESS_DURATION: f64 = 0.25;
 const STAR_STAGGER: f32 = 0.22;
 const STAR_POP: f32 = 0.42;
 /// Limites proposées pour le zoom arrière (1 = pas de réduction).
-const MIN_ZOOMS: [(&str, f32); 4] = [("Aucun", 1.0), ("×0,6", 0.6), ("×0,4", 0.4), ("×0,25", 0.25)];
+/// Limites proposées pour le zoom arrière : libellé français, libellé anglais, valeur.
+const MIN_ZOOMS: [(&str, &str, f32); 4] =
+    [("Aucun", "None", 1.0), ("×0,6", "×0.6", 0.6), ("×0,4", "×0.4", 0.4), ("×0,25", "×0.25", 0.25)];
 
 const ICON_HEART: &str = "\u{EB52}";
 const ICON_STAR: &str = "\u{E735}";
@@ -103,6 +106,8 @@ enum Action {
     SetZen(bool),
     SetDifficulty(usize),
     SetSpeed(usize),
+    /// Langue de l'interface : 0 = celle de Windows, 1 = français, 2 = anglais.
+    SetLanguage(usize),
     SetReducedMotion(bool),
     /// Aide sur les flèches libres : 0 = aucune, 1 = halo bref à la libération, 2 = en continu.
     SetFreeAid(usize),
@@ -427,13 +432,13 @@ impl App {
         self.s.save();
 
         let err = match self.errors {
-            0 => "sans aucune erreur".to_owned(),
-            1 => "1 erreur".to_owned(),
-            n => format!("{n} erreurs"),
+            0 => t("sans aucune erreur", "with no mistakes").to_owned(),
+            1 => t("1 erreur", "1 mistake").to_owned(),
+            n => format!("{n} {}", t("erreurs", "mistakes")),
         };
         self.win_lines = [
-            format!("Niveau {number} en {}, {err}", format_time(elapsed)),
-            format!("{} étoiles au total", self.s.total_stars),
+            format!("{} {number} {} {}, {err}", t("Niveau", "Level"), t("en", "in"), format_time(elapsed)),
+            format!("{} {}", self.s.total_stars, t("étoiles au total", "stars in total")),
         ];
         // Animations complètes : la carte attend la fin de l'onde et du tour du plateau.
         let delay = if self.s.reduced_motion { 0.52 } else { 1.3 };
@@ -537,12 +542,21 @@ impl App {
     }
 
     fn tutorial_text(&self) -> (String, &'static str) {
-        let chip = if self.tutorial <= 3 { format!("{} / 3", self.tutorial) } else { "Bravo".to_owned() };
+        let chip = if self.tutorial <= 3 { format!("{} / 3", self.tutorial) } else { t("Bravo", "Well done").to_owned() };
         let text = match self.tutorial {
-            1 => "Cliquez sur la flèche qui clignote : sa voie est libre, elle sort du plateau.",
-            2 => "Cette flèche-ci est bloquée par une autre. Cliquez-la pour voir ce qui se passe.",
-            3 => "Maintenez le clic droit sur une flèche pour voir sa trajectoire.",
-            _ => "À vous de jouer : videz le plateau !",
+            1 => t(
+                "Cliquez sur la flèche qui clignote : sa voie est libre, elle sort du plateau.",
+                "Click the blinking arrow: its way is clear, so it leaves the board.",
+            ),
+            2 => t(
+                "Cette flèche-ci est bloquée par une autre. Cliquez-la pour voir ce qui se passe.",
+                "This one is blocked by another arrow. Click it to see what happens.",
+            ),
+            3 => t(
+                "Maintenez le clic droit sur une flèche pour voir sa trajectoire.",
+                "Hold the right mouse button on an arrow to see its path.",
+            ),
+            _ => t("À vous de jouer : videz le plateau !", "Your turn: clear the board!"),
         };
         (chip, text)
     }
@@ -603,6 +617,10 @@ impl App {
             Action::SetSound(on) => {
                 self.s.sound = on;
                 sounds::set_enabled(on);
+            }
+            Action::SetLanguage(choice) => {
+                self.s.language = ["", "fr", "en"][choice.min(2)].to_owned();
+                lang::apply(&self.s.language);
             }
             Action::SetReducedMotion(on) => {
                 self.s.reduced_motion = on;
@@ -806,19 +824,20 @@ impl App {
         let layout = |text: &str, font: FontId, color: Color32| painter.layout_no_wrap(text.to_owned(), font, color);
 
         // À gauche : niveau (cliquable, ouvre la sélection) et sous-titre
-        let title_text = if self.tutorial > 0 { "Tutoriel".to_owned() } else { format!("Niveau {}", self.level_number) };
+        let title_text = if self.tutorial > 0 {
+            t("Tutoriel", "Tutorial").to_owned()
+        } else {
+            format!("{} {}", t("Niveau", "Level"), self.level_number)
+        };
         let title = layout(&title_text, semibold(21.0), th.text);
         let sub_text = if self.tutorial > 0 {
-            "Trois étapes pour apprendre les règles".to_owned()
+            t("Trois étapes pour apprendre les règles", "Three steps to learn the rules").to_owned()
         } else if self.s.difficulty == 0 {
-            format!(
-                "{}  ·  {}  ·  progression {}",
-                self.level.difficulty_name,
-                self.level.shape_name,
-                game::SPEED_NAMES[self.s.progress_speed].to_lowercase()
-            )
+            let speed = lang::name(game::SPEED_NAMES[self.s.progress_speed]).to_lowercase();
+            let pace = if lang::english() { format!("{speed} pace") } else { format!("progression {speed}") };
+            format!("{}  ·  {}  ·  {pace}", lang::name(self.level.difficulty_name), lang::name(self.level.shape_name))
         } else {
-            format!("{}  ·  {}", self.level.difficulty_name, self.level.shape_name)
+            format!("{}  ·  {}", lang::name(self.level.difficulty_name), lang::name(self.level.shape_name))
         };
         let sub = layout(&sub_text, regular(12.5), th.subtext);
         let chevron = layout(ICON_CHEVRON, icons(11.0), th.subtext);
@@ -831,7 +850,7 @@ impl App {
         let title_response = ui
             .interact(title_rect, ui.scope_id().with("titre"), Sense::click())
             .on_hover_cursor(CursorIcon::PointingHand)
-            .on_hover_text("Choisir un niveau (N)");
+            .on_hover_text(t("Choisir un niveau (N)", "Choose a level (N)"));
         if title_response.hovered() {
             painter.rect_filled(title_rect, 8.0, th.button);
         }
@@ -849,10 +868,10 @@ impl App {
         // Au centre : vies, flèches restantes, temps
         let hearts = !self.s.zen && self.tutorial == 0;
         let remaining = layout(&self.level.remaining().to_string(), semibold(18.0), th.text);
-        let remaining_label = layout("flèches", regular(11.0), th.subtext);
+        let remaining_label = layout(t("flèches", "arrows"), regular(11.0), th.subtext);
         let time = layout(&format_time(self.clock.elapsed()), semibold(18.0), th.text);
-        let time_label = layout("temps", regular(11.0), th.subtext);
-        let mode = layout(if self.tutorial > 0 { "Entraînement" } else { "Mode zen" }, regular(14.0), th.subtext);
+        let time_label = layout(t("temps", "time"), regular(11.0), th.subtext);
+        let mode = layout(if self.tutorial > 0 { t("Entraînement", "Practice") } else { t("Mode zen", "Zen mode") }, regular(14.0), th.subtext);
         let heart_w = layout(ICON_HEART, icons(20.0), th.error).size().x + 4.0;
         let first_w = if hearts { heart_w * 3.0 } else { mode.size().x };
         let rem_w = remaining.size().x.max(remaining_label.size().x);
@@ -885,14 +904,14 @@ impl App {
             if pill(ui, th, Pill::Normal, Some(ICON_OPTIONS), "Options").on_hover_text("Options (O)").clicked() {
                 actions.push(Action::OpenOptions);
             }
-            if pill(ui, th, Pill::Normal, Some(ICON_RESTART), "Recommencer")
-                .on_hover_text("Recommencer le niveau (R)")
+            if pill(ui, th, Pill::Normal, Some(ICON_RESTART), t("Recommencer", "Restart"))
+                .on_hover_text(t("Recommencer le niveau (R)", "Restart the level (R)"))
                 .clicked()
             {
                 actions.push(Action::Restart);
             }
-            if pill(ui, th, Pill::Normal, Some(ICON_HINT), "Indice")
-                .on_hover_text("Montrer la flèche qui en libère le plus (H)")
+            if pill(ui, th, Pill::Normal, Some(ICON_HINT), t("Indice", "Hint"))
+                .on_hover_text(t("Montrer la flèche qui en libère le plus (H)", "Show the arrow that frees the most others (H)"))
                 .clicked()
             {
                 actions.push(Action::Hint);
@@ -907,7 +926,7 @@ impl App {
         let painter = ui.painter().clone();
         let chip = painter.layout_no_wrap(chip_text, semibold(12.0), Color32::WHITE);
         let body = painter.layout_no_wrap(text.to_owned(), regular(15.0), th.text);
-        let button = pill_size(ui, Pill::Normal, None, "Passer");
+        let button = pill_size(ui, Pill::Normal, None, t("Passer", "Skip"));
         let chip_size = chip.size() + vec2(18.0, 6.0);
         let width = 1.0 + 14.0 + chip_size.x + 12.0 + body.size().x + 14.0 + button.x + 14.0 + 1.0;
         let height = 1.0 + 10.0 + button.y + 10.0 + 1.0;
@@ -927,7 +946,7 @@ impl App {
         x += body_w + 14.0;
         let button_rect = Rect::from_min_size(pos2(x, cy - button.y / 2.0), button);
         ui.scope_builder(UiBuilder::new().max_rect(button_rect), |ui| {
-            if pill(ui, th, Pill::Normal, None, "Passer").clicked() {
+            if pill(ui, th, Pill::Normal, None, t("Passer", "Skip")).clicked() {
                 actions.push(Action::SkipTutorial);
             }
         });
@@ -948,7 +967,7 @@ impl App {
         self.modal(Margin::symmetric(44, 30)).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             let width = [
-                text_width(ui, "Niveau terminé", semibold(26.0)),
+                text_width(ui, t("Niveau terminé", "Level cleared"), semibold(26.0)),
                 text_width(ui, &self.win_lines[0], regular(14.5)),
                 text_width(ui, &self.win_lines[1], regular(14.5)),
                 178.0,
@@ -957,7 +976,7 @@ impl App {
             .fold(0.0, f32::max);
             ui.set_width(width.ceil());
             ui.vertical_centered(|ui| {
-                label(ui, "Niveau terminé", semibold(26.0), th.text);
+                label(ui, t("Niveau terminé", "Level cleared"), semibold(26.0), th.text);
                 ui.add_space(12.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(178.0, 56.0), Sense::hover());
                 // Chaque étoile gagnée s'allume à son tour, en grossissant un peu trop avant de se poser.
@@ -985,7 +1004,7 @@ impl App {
                 label(ui, &self.win_lines[0], regular(14.5), th.subtext);
                 label(ui, &self.win_lines[1], regular(14.5), th.subtext);
                 ui.add_space(22.0);
-                if pill(ui, th, Pill::Primary, None, "Niveau suivant").clicked() {
+                if pill(ui, th, Pill::Primary, None, t("Niveau suivant", "Next level")).clicked() {
                     actions.push(Action::NextLevel);
                 }
             });
@@ -994,21 +1013,21 @@ impl App {
 
     fn fail_card(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
         let th = &self.theme;
-        let message = "Trois flèches étaient bloquées. On retente ?";
+        let message = t("Trois flèches étaient bloquées. On retente ?", "Three arrows were blocked. Try again?");
         self.modal(Margin::symmetric(44, 30)).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(text_width(ui, message, regular(14.5)).ceil());
             ui.vertical_centered(|ui| {
-                label(ui, "Plus de vies", semibold(26.0), th.text);
+                label(ui, t("Plus de vies", "Out of lives"), semibold(26.0), th.text);
                 ui.add_space(10.0);
                 label(ui, message, regular(14.5), th.subtext);
                 ui.add_space(22.0);
-                if pill(ui, th, Pill::Primary, None, "Réessayer").clicked() {
+                if pill(ui, th, Pill::Primary, None, t("Réessayer", "Try again")).clicked() {
                     actions.push(Action::NextLevel);
                 }
                 if !self.undo_used {
                     ui.add_space(10.0);
-                    if pill(ui, th, Pill::Normal, None, "Annuler la dernière erreur").clicked() {
+                    if pill(ui, th, Pill::Normal, None, t("Annuler la dernière erreur", "Undo the last mistake")).clicked() {
                         actions.push(Action::Undo);
                     }
                 }
@@ -1028,36 +1047,6 @@ impl App {
             // (hauteur minimale de la fenêtre : 640) ; le titre et le pied restent en place.
             let room = (ctx.content_rect().height() - 164.0).max(200.0);
             egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
-                section(ui, th, "THÈME");
-                if let Some(i) = segments(ui, th, &[("Clair", !s.dark), ("Sombre", s.dark)]) {
-                    actions.push(Action::SetDark(i == 1));
-                }
-                section(ui, th, "FLÈCHE BLOQUÉE");
-                if let Some(i) = segments(ui, th, &[("3 vies par niveau", !s.zen), ("Zen, sans vies", s.zen)]) {
-                    actions.push(Action::SetZen(i == 1));
-                }
-                section(ui, th, "DIFFICULTÉ");
-                if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
-                    actions.push(Action::SetDifficulty(i));
-                }
-                section(ui, th, "RYTHME DE LA DIFFICULTÉ PROGRESSIVE");
-                let speeds: Vec<(&str, bool)> =
-                    game::SPEED_NAMES.iter().enumerate().map(|(i, n)| (*n, i == s.progress_speed)).collect();
-                if let Some(i) = segments(ui, th, &speeds) {
-                    actions.push(Action::SetSpeed(i));
-                }
-                section(ui, th, "NIVEAU");
-                ui.horizontal(|ui| {
-                    if pill(ui, th, Pill::Normal, None, "◀  Précédent").clicked() {
-                        actions.push(Action::PrevLevel);
-                    }
-                    ui.add_space(16.0);
-                    label(ui, &format!("Niveau {}", s.levels[s.difficulty]), semibold(15.0), th.text);
-                    ui.add_space(16.0);
-                    if pill(ui, th, Pill::Normal, None, "Suivant  ▶").clicked() {
-                        actions.push(Action::SkipLevel);
-                    }
-                });
                 // Deux réglages courts par ligne, pour que la carte tienne dans la fenêtre.
                 let pair = |ui: &mut egui::Ui, left: (&str, &[(&str, bool)]), right: (&str, &[(&str, bool)])| {
                     let mut picked = (None, None);
@@ -1077,15 +1066,55 @@ impl App {
                     });
                     picked
                 };
+                let (theme, language) = pair(
+                    ui,
+                    (t("THÈME", "THEME"), &[(t("Clair", "Light"), !s.dark), (t("Sombre", "Dark"), s.dark)]),
+                    (
+                        t("LANGUE", "LANGUAGE"),
+                        &[("Auto", s.language != "fr" && s.language != "en"), ("Français", s.language == "fr"), ("English", s.language == "en")],
+                    ),
+                );
+                if let Some(i) = theme {
+                    actions.push(Action::SetDark(i == 1));
+                }
+                if let Some(i) = language {
+                    actions.push(Action::SetLanguage(i));
+                }
+                section(ui, th, t("FLÈCHE BLOQUÉE", "BLOCKED ARROW"));
+                if let Some(i) = segments(ui, th, &[(t("3 vies par niveau", "3 lives per level"), !s.zen), (t("Zen, sans vies", "Zen, no lives"), s.zen)]) {
+                    actions.push(Action::SetZen(i == 1));
+                }
+                section(ui, th, t("DIFFICULTÉ", "DIFFICULTY"));
+                if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
+                    actions.push(Action::SetDifficulty(i));
+                }
+                section(ui, th, t("RYTHME DE LA DIFFICULTÉ PROGRESSIVE", "PACE OF THE PROGRESSIVE DIFFICULTY"));
+                let speeds: Vec<(&str, bool)> =
+                    game::SPEED_NAMES.iter().enumerate().map(|(i, n)| (lang::name(n), i == s.progress_speed)).collect();
+                if let Some(i) = segments(ui, th, &speeds) {
+                    actions.push(Action::SetSpeed(i));
+                }
+                section(ui, th, t("NIVEAU", "LEVEL"));
+                ui.horizontal(|ui| {
+                    if pill(ui, th, Pill::Normal, None, t("◀  Précédent", "◀  Previous")).clicked() {
+                        actions.push(Action::PrevLevel);
+                    }
+                    ui.add_space(16.0);
+                    label(ui, &format!("{} {}", t("Niveau", "Level"), s.levels[s.difficulty]), semibold(15.0), th.text);
+                    ui.add_space(16.0);
+                    if pill(ui, th, Pill::Normal, None, t("Suivant  ▶", "Next  ▶")).clicked() {
+                        actions.push(Action::SkipLevel);
+                    }
+                });
                 let (arrows, free) = pair(
                     ui,
-                    ("FLÈCHES", &[("Colorées", s.colored), ("Une couleur", !s.colored)]),
+                    (t("FLÈCHES", "ARROWS"), &[(t("Colorées", "Coloured"), s.colored), (t("Une couleur", "One colour"), !s.colored)]),
                     (
-                        "AIDE : FLÈCHES LIBÉRÉES",
+                        t("AIDE : FLÈCHES LIBÉRÉES", "AID: FREED ARROWS"),
                         &[
-                            ("Aucune", !s.freed_halo && !s.highlight_free),
-                            ("Brève", s.freed_halo && !s.highlight_free),
-                            ("Continue", s.highlight_free),
+                            (t("Aucune", "None"), !s.freed_halo && !s.highlight_free),
+                            (t("Brève", "Brief"), s.freed_halo && !s.highlight_free),
+                            (t("Continue", "Continuous"), s.highlight_free),
                         ],
                     ),
                 );
@@ -1097,8 +1126,8 @@ impl App {
                 }
                 let (sound, motion) = pair(
                     ui,
-                    ("SONS", &[("Activés", s.sound), ("Coupés", !s.sound)]),
-                    ("ANIMATIONS", &[("Complètes", !s.reduced_motion), ("Réduites", s.reduced_motion)]),
+                    (t("SONS", "SOUND"), &[(t("Activés", "On"), s.sound), (t("Coupés", "Off"), !s.sound)]),
+                    ("ANIMATIONS", &[(t("Complètes", "Full"), !s.reduced_motion), (t("Réduites", "Reduced"), s.reduced_motion)]),
                 );
                 if let Some(i) = sound {
                     actions.push(Action::SetSound(i == 0));
@@ -1106,20 +1135,20 @@ impl App {
                 if let Some(i) = motion {
                     actions.push(Action::SetReducedMotion(i == 1));
                 }
-                section(ui, th, "ZOOM ARRIÈRE MAXIMAL (MOLETTE)");
-                let current = MIN_ZOOMS.iter().position(|(_, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
-                let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (n, _))| (*n, current == Some(i))).collect();
+                section(ui, th, t("ZOOM ARRIÈRE MAXIMAL (MOLETTE)", "MAXIMUM ZOOM OUT (WHEEL)"));
+                let current = MIN_ZOOMS.iter().position(|(_, _, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
+                let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (fr, en, _))| (t(fr, en), current == Some(i))).collect();
                 if let Some(i) = segments(ui, th, &items) {
-                    actions.push(Action::SetMinZoom(MIN_ZOOMS[i].1));
+                    actions.push(Action::SetMinZoom(MIN_ZOOMS[i].2));
                 }
             });
             ui.add_space(14.0);
             let footer = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if pill(ui, th, Pill::Primary, None, "Fermer").clicked() {
+                if pill(ui, th, Pill::Primary, None, t("Fermer", "Close")).clicked() {
                     actions.push(Action::CloseOptions);
                 }
                 ui.add_space(10.0);
-                if pill(ui, th, Pill::Normal, None, "Revoir le tutoriel").clicked() {
+                if pill(ui, th, Pill::Normal, None, t("Revoir le tutoriel", "Replay the tutorial")).clicked() {
                     actions.push(Action::ReplayTutorial);
                 }
             });
@@ -1141,20 +1170,29 @@ impl App {
         let records: Vec<&LevelRecord> =
             self.s.records.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, r)| r).collect();
         let stars: i32 = records.iter().map(|r| r.stars).sum();
-        let done = if records.len() == 1 { "1 niveau terminé".to_owned() } else { format!("{} niveaux terminés", records.len()) };
-        let total = if stars == 1 { "1 étoile".to_owned() } else { format!("{stars} étoiles") };
+        let done = if records.len() == 1 {
+            t("1 niveau terminé", "1 level cleared").to_owned()
+        } else {
+            format!("{} {}", records.len(), t("niveaux terminés", "levels cleared"))
+        };
+        let total = stars_text(stars);
         format!("{done}  ·  {total}")
     }
 
     fn describe_level(&self, number: i32) -> String {
         if number > self.s.unlocked[self.levels_diff] {
-            return format!("Niveau {number}  ·  verrouillé");
+            return format!("{} {number}  ·  {}", t("Niveau", "Level"), t("verrouillé", "locked"));
         }
         match self.s.record(self.levels_diff, number) {
-            None => format!("Niveau {number}  ·  pas encore terminé"),
+            None => format!("{} {number}  ·  {}", t("Niveau", "Level"), t("pas encore terminé", "not cleared yet")),
             Some(r) => {
-                let stars = if r.stars == 1 { "1 étoile".to_owned() } else { format!("{} étoiles", r.stars) };
-                format!("Niveau {number}  ·  {stars}  ·  meilleur temps {}", format_time(r.time))
+                format!(
+                    "{} {number}  ·  {}  ·  {} {}",
+                    t("Niveau", "Level"),
+                    stars_text(r.stars),
+                    t("meilleur temps", "best time"),
+                    format_time(r.time)
+                )
             }
         }
     }
@@ -1170,8 +1208,8 @@ impl App {
         let response = self.modal(Margin::symmetric(34, 26)).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
             ui.set_width(594.0);
-            label(ui, "Niveaux", semibold(24.0), th.text);
-            section(ui, th, "DIFFICULTÉ");
+            label(ui, t("Niveaux", "Levels"), semibold(24.0), th.text);
+            section(ui, th, t("DIFFICULTÉ", "DIFFICULTY"));
             if let Some(i) = segments(ui, th, &difficulty_items(diff)) {
                 actions.push(Action::LevelsDifficulty(i));
             }
@@ -1229,7 +1267,7 @@ impl App {
 
             ui.add_space(17.0);
             let footer = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
-                if pill(ui, th, Pill::Primary, None, "Fermer").clicked() {
+                if pill(ui, th, Pill::Primary, None, t("Fermer", "Close")).clicked() {
                     actions.push(Action::CloseLevels);
                 }
                 ui.add_space(16.0);
@@ -1607,7 +1645,10 @@ impl eframe::App for App {
             ui.painter().text(
                 pos2(rect.center().x, rect.bottom() - 7.0),
                 Align2::CENTER_BOTTOM,
-                "Clic : faire sortir la flèche   ·   Clic droit maintenu : voir sa trajectoire   ·   Molette : zoom   ·   Glisser : déplacer   ·   F11 : plein écran",
+                t(
+                    "Clic : faire sortir la flèche   ·   Clic droit maintenu : voir sa trajectoire   ·   Molette : zoom   ·   Glisser : déplacer   ·   F11 : plein écran",
+                    "Click: send the arrow out   ·   Hold right click: see its path   ·   Wheel: zoom   ·   Drag: move   ·   F11: full screen",
+                ),
                 regular(11.5),
                 self.theme.subtext,
             );
@@ -1615,8 +1656,8 @@ impl eframe::App for App {
                 // Annulation de la dernière erreur, une fois par niveau : petit bouton en bas à droite.
                 let corner = Rect::from_min_max(rect.min, rect.max - vec2(12.0, 3.0));
                 ui.scope_builder(UiBuilder::new().max_rect(corner).layout(Layout::bottom_up(Align::Max)), |ui| {
-                    if pill(ui, &self.theme, Pill::Small, Some(ICON_UNDO), "Annuler  ·  Ctrl+Z")
-                        .on_hover_text("Annuler la dernière erreur, une fois par niveau (Ctrl+Z)")
+                    if pill(ui, &self.theme, Pill::Small, Some(ICON_UNDO), t("Annuler  ·  Ctrl+Z", "Undo  ·  Ctrl+Z"))
+                        .on_hover_text(t("Annuler la dernière erreur, une fois par niveau (Ctrl+Z)", "Undo the last mistake, once per level (Ctrl+Z)"))
                         .clicked()
                     {
                         actions.push(Action::Undo);
@@ -1765,7 +1806,7 @@ fn segments(ui: &mut egui::Ui, th: &Theme, items: &[(&str, bool)]) -> Option<usi
 }
 
 fn difficulty_items(selected: usize) -> Vec<(&'static str, bool)> {
-    game::DIFFICULTY_NAMES.iter().enumerate().map(|(i, n)| (*n, i == selected)).collect()
+    game::DIFFICULTY_NAMES.iter().enumerate().map(|(i, n)| (lang::name(n), i == selected)).collect()
 }
 
 fn label(ui: &mut egui::Ui, text: &str, font: FontId, color: Color32) {
@@ -1781,6 +1822,11 @@ fn ease_out_back(t: f32) -> f32 {
     const C1: f32 = 1.70158;
     let u = t - 1.0;
     1.0 + (C1 + 1.0) * u * u * u + C1 * u * u
+}
+
+/// « 1 étoile », « 3 étoiles », dans la langue en cours.
+fn stars_text(stars: i32) -> String {
+    if stars == 1 { t("1 étoile", "1 star").to_owned() } else { format!("{stars} {}", t("étoiles", "stars")) }
 }
 
 fn format_time(seconds: f64) -> String {

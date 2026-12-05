@@ -78,6 +78,8 @@ pub struct Settings {
     pub highlight_free: bool,
     /// Aide visuelle : halo bref sur les flèches qu'une sortie vient de libérer.
     pub freed_halo: bool,
+    /// Langue de l'interface : "fr", "en", ou vide pour suivre celle de Windows.
+    pub language: String,
     /// Vrai pendant l'autotest : rien n'est lu ni écrit sur le disque.
     #[serde(skip)]
     pub read_only: bool,
@@ -105,6 +107,7 @@ impl Default for Settings {
             reduced_motion: false,
             highlight_free: false,
             freed_halo: true,
+            language: String::new(),
             read_only: false,
         }
     }

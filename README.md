@@ -78,6 +78,8 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
   brings it back into view when the board is zoomed or panned away. A preview of any arrow's path
   is also shown while the right mouse button is held.
 - **Level progress bar** under the top bar: it fills up as the arrows leave the board.
+- **French and English interface**: the game follows the display language of Windows (French on
+  a French Windows, English otherwise), and the language can be set in the options.
 - **Light and dark themes**, with coloured or single-colour arrows.
 - **Zoom in, zoom out and pan**: the mouse wheel enlarges a large board or shrinks the display.
   A reduced size is kept for the next levels and the next launch; how far the display can shrink

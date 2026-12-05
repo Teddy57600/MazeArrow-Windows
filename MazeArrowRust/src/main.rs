@@ -5,6 +5,7 @@ mod app;
 mod board;
 mod confetti;
 mod game;
+mod lang;
 mod settings;
 mod sounds;
 mod theme;
@@ -28,7 +29,8 @@ fn main() -> eframe::Result {
         let dir = std::path::PathBuf::from(&args[1]);
         let _ = std::fs::create_dir_all(&dir);
         autotest = Some(app::AutoTest::new(dir));
-        Settings { sound: false, read_only: true, ..Default::default() }
+        // En français, quelle que soit la langue de Windows : le journal du parcours est comparé à une référence.
+        Settings { sound: false, read_only: true, language: "fr".to_owned(), ..Default::default() }
     } else {
         // Instance unique : un second lancement réactive la fenêtre déjà ouverte.
         if !win::single_instance(app::TITLE) {
@@ -36,6 +38,8 @@ fn main() -> eframe::Result {
         }
         Settings::load()
     };
+
+    lang::apply(&settings.language);
 
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/icon-256.png")).unwrap_or_default();
     let mut viewport = egui::ViewportBuilder::default()
