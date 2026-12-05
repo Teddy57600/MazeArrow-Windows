@@ -104,7 +104,8 @@ enum Action {
     SetDifficulty(usize),
     SetSpeed(usize),
     SetReducedMotion(bool),
-    SetHighlightFree(bool),
+    /// Aide sur les flèches libres : 0 = aucune, 1 = halo bref à la libération, 2 = en continu.
+    SetFreeAid(usize),
     PrevLevel,
     SkipLevel,
     SetColored(bool),
@@ -255,6 +256,7 @@ impl App {
         app.board.colored = app.s.colored;
         app.board.effects = !app.s.reduced_motion;
         app.board.breathe = app.s.highlight_free;
+        app.board.freed_halo = app.s.freed_halo;
         app.board.hover_enabled = app.autotest.is_none();
         app.board.set_min_zoom(app.s.min_zoom as f32);
         app.board.set_rest_zoom(app.s.zoom as f32);
@@ -433,8 +435,8 @@ impl App {
             format!("Niveau {number} en {}, {err}", format_time(elapsed)),
             format!("{} étoiles au total", self.s.total_stars),
         ];
-        // Animations complètes : la carte attend la fin de l'onde qui parcourt le plateau.
-        let delay = if self.s.reduced_motion { 0.52 } else { 1.05 };
+        // Animations complètes : la carte attend la fin de l'onde et du tour du plateau.
+        let delay = if self.s.reduced_motion { 0.52 } else { 1.3 };
         self.pending_card = Some((now + delay, Card::Win));
         self.confetti = Some(Confetti::new(number * 31 + diff as i32, now));
     }
@@ -606,9 +608,11 @@ impl App {
                 self.s.reduced_motion = on;
                 self.board.effects = !on;
             }
-            Action::SetHighlightFree(on) => {
-                self.s.highlight_free = on;
-                self.board.breathe = on;
+            Action::SetFreeAid(level) => {
+                self.s.freed_halo = level >= 1;
+                self.s.highlight_free = level >= 2;
+                self.board.freed_halo = self.s.freed_halo;
+                self.board.breathe = self.s.highlight_free;
             }
             Action::SetMinZoom(min) => {
                 self.s.min_zoom = min as f64;
@@ -1055,18 +1059,19 @@ impl App {
                     }
                 });
                 // Deux réglages courts par ligne, pour que la carte tienne dans la fenêtre.
-                let pair = |ui: &mut egui::Ui, left: (&str, [(&str, bool); 2]), right: (&str, [(&str, bool); 2])| {
+                let pair = |ui: &mut egui::Ui, left: (&str, &[(&str, bool)]), right: (&str, &[(&str, bool)])| {
                     let mut picked = (None, None);
                     ui.horizontal_top(|ui| {
                         for (side, (title, items)) in [left, right].into_iter().enumerate() {
-                            ui.allocate_ui_with_layout(vec2(214.0, 0.0), Layout::top_down(Align::Min), |ui| {
-                                ui.set_width(214.0);
+                            let width = if side == 0 { 192.0 } else { 240.0 };
+                            ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
+                                ui.set_width(width);
                                 section(ui, th, title);
-                                let choice = segments(ui, th, &items);
+                                let choice = segments(ui, th, items);
                                 if side == 0 { picked.0 = choice } else { picked.1 = choice }
                             });
                             if side == 0 {
-                                ui.add_space(24.0);
+                                ui.add_space(20.0);
                             }
                         }
                     });
@@ -1074,19 +1079,26 @@ impl App {
                 };
                 let (arrows, free) = pair(
                     ui,
-                    ("FLÈCHES", [("Colorées", s.colored), ("Une couleur", !s.colored)]),
-                    ("FLÈCHES LIBRES", [("Normales", !s.highlight_free), ("En évidence", s.highlight_free)]),
+                    ("FLÈCHES", &[("Colorées", s.colored), ("Une couleur", !s.colored)]),
+                    (
+                        "AIDE : FLÈCHES LIBÉRÉES",
+                        &[
+                            ("Aucune", !s.freed_halo && !s.highlight_free),
+                            ("Brève", s.freed_halo && !s.highlight_free),
+                            ("Continue", s.highlight_free),
+                        ],
+                    ),
                 );
                 if let Some(i) = arrows {
                     actions.push(Action::SetColored(i == 0));
                 }
                 if let Some(i) = free {
-                    actions.push(Action::SetHighlightFree(i == 1));
+                    actions.push(Action::SetFreeAid(i));
                 }
                 let (sound, motion) = pair(
                     ui,
-                    ("SONS", [("Activés", s.sound), ("Coupés", !s.sound)]),
-                    ("ANIMATIONS", [("Complètes", !s.reduced_motion), ("Réduites", s.reduced_motion)]),
+                    ("SONS", &[("Activés", s.sound), ("Coupés", !s.sound)]),
+                    ("ANIMATIONS", &[("Complètes", !s.reduced_motion), ("Réduites", s.reduced_motion)]),
                 );
                 if let Some(i) = sound {
                     actions.push(Action::SetSound(i == 0));
@@ -1415,7 +1427,7 @@ impl App {
                     wait = 0.04;
                     advance = false;
                 } else {
-                    wait = 1.7; // onde finale, puis carte et étoiles
+                    wait = 2.0; // onde finale et tour du plateau, puis carte et étoiles
                 }
             }
             20 => {

@@ -85,10 +85,11 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Stars and time** at the end of each level, based on the number of mistakes.
 - **Board animations**: the arrows draw themselves when a level opens, leave a fading trail on
   their way out, and pulse when a move has just freed them; a blocked arrow makes its obstacle
-  jolt; quick moves in a row show a combo counter. They can be reduced in the options, and an
-  optional aid makes the free arrows glow softly.
-- **Victory animation**: a wave runs across the board and its outline lights up, then a burst of
-  confetti, and stars that light up one by one.
+  jolt; quick moves in a row show a combo counter. They can be reduced in the options.
+- **Adjustable visual aid**: the short halo on the arrows a move has just freed can be turned
+  off, or replaced by a soft, continuous glow on every arrow that is free to leave.
+- **Victory animation**: a wave runs across the board, its outline lights up and the empty board
+  makes a full turn, with a burst of confetti and stars that light up one by one.
 - **Automatic save**: a level in progress is restored on the next launch.
 - **Window memory**: size, position, maximized state and full screen are restored on the next launch.
 - **Single instance**: launching the game twice brings the existing window to the front.

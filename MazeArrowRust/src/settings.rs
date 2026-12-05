@@ -76,6 +76,8 @@ pub struct Settings {
     pub reduced_motion: bool,
     /// Aide visuelle : les flèches qui peuvent sortir respirent doucement.
     pub highlight_free: bool,
+    /// Aide visuelle : halo bref sur les flèches qu'une sortie vient de libérer.
+    pub freed_halo: bool,
     /// Vrai pendant l'autotest : rien n'est lu ni écrit sur le disque.
     #[serde(skip)]
     pub read_only: bool,
@@ -102,6 +104,7 @@ impl Default for Settings {
             min_zoom: 0.4,
             reduced_motion: false,
             highlight_free: false,
+            freed_halo: true,
             read_only: false,
         }
     }

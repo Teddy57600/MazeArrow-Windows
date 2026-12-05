@@ -24,6 +24,9 @@ const FREED_PULSE: f64 = 0.5;
 const JOLT: f64 = 0.2;
 const COMBO_TEXT: f64 = 0.8;
 const WAVE: f64 = 0.55; // onde des points à la fin du niveau
+// Puis le plateau vidé fait un tour sur lui-même, en reculant un peu pour que ses coins restent en vue.
+const SPIN_DELAY: f64 = 0.2;
+const SPIN: f64 = 1.0;
 
 #[derive(Clone)]
 struct Vis {
@@ -86,6 +89,8 @@ pub struct Board {
     pub effects: bool,
     /// Les flèches libres « respirent » : aide visuelle, en option.
     pub breathe: bool,
+    /// Halo bref sur les flèches qu'une sortie vient de libérer : aide visuelle, réglable.
+    pub freed_halo: bool,
     /// Flèches qui peuvent sortir, tenu à jour à chaque changement du niveau.
     free: Vec<bool>,
     intro_pending: bool,
@@ -97,6 +102,8 @@ pub struct Board {
     finale: Option<(f64, f64, f64, f64)>,
     /// Contour de la forme du niveau, en segments (coordonnées en cases).
     outline: Vec<[(f64, f64); 2]>,
+    /// Tour de victoire en cours : centre du plateau à l'écran, sinus et cosinus de l'angle, échelle.
+    spin: Option<(Pos2, f32, f32, f32)>,
 }
 
 impl Board {
@@ -123,6 +130,7 @@ impl Board {
             colored: true,
             effects: true,
             breathe: false,
+            freed_halo: true,
             free: Vec::new(),
             intro_pending: false,
             intro: None,
@@ -130,6 +138,7 @@ impl Board {
             last_exit: (0.0, 0.0),
             finale: None,
             outline: Vec::new(),
+            spin: None,
         }
     }
 
@@ -158,6 +167,7 @@ impl Board {
         self.intro = None;
         self.combo = None;
         self.finale = None;
+        self.spin = None;
         self.outline.clear();
         for y in 0..level.height {
             for x in 0..level.width {
@@ -341,7 +351,7 @@ impl Board {
                 // Les flèches que cette sortie vient de libérer le signalent par une pulsation.
                 for j in 0..level.arrows.len() {
                     let free_now = level.is_free(j);
-                    if self.effects && free_now && !self.free[j] {
+                    if self.effects && self.freed_halo && free_now && !self.free[j] {
                         self.vis[j].freed_at = now + FREED_DELAY;
                     }
                     self.free[j] = free_now;
@@ -385,7 +395,22 @@ impl Board {
     }
 
     fn to_screen(&self, cx: f64, cy: f64) -> Pos2 {
-        pos2(self.origin.x + cx as f32 * self.scale, self.origin.y + cy as f32 * self.scale)
+        let p = pos2(self.origin.x + cx as f32 * self.scale, self.origin.y + cy as f32 * self.scale);
+        match self.spin {
+            Some((center, sin, cos, k)) => {
+                let v = p - center;
+                center + vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos) * k
+            }
+            None => p,
+        }
+    }
+
+    /// Direction d'une flèche à l'écran : tournée avec le plateau pendant le tour de victoire.
+    fn turned(&self, v: Vec2) -> Vec2 {
+        match self.spin {
+            Some((_, sin, cos, _)) => vec2(v.x * cos - v.y * sin, v.x * sin + v.y * cos),
+            None => v,
+        }
     }
 
     fn arrow_at_screen(&self, level: &Level, p: Pos2) -> Option<usize> {
@@ -512,7 +537,19 @@ impl Board {
             .vis
             .iter()
             .any(|v| v.flash_until > now || v.jolt_at + JOLT > now || v.freed_at + FREED_PULSE > now);
-        let ending = self.finale.is_some_and(|(start, ..)| now - start < WAVE + 0.5);
+        let ending = self.finale.is_some_and(|(start, ..)| now - start < SPIN_DELAY + SPIN + 0.1);
+        self.spin = None;
+        if let Some((start, ..)) = self.finale {
+            let t = ((now - start - SPIN_DELAY) / SPIN).clamp(0.0, 1.0);
+            if t > 0.0 && t < 1.0 {
+                let angle = (t * t * (3.0 - 2.0 * t) * 2.0 * PI) as f32;
+                let center = pos2(
+                    self.origin.x + level.width as f32 * self.scale / 2.0,
+                    self.origin.y + level.height as f32 * self.scale / 2.0,
+                );
+                self.spin = Some((center, angle.sin(), angle.cos(), 1.0 - 0.2 * (PI * t).sin() as f32));
+            }
+        }
         let breathing = self.breathe && self.free.iter().any(|f| *f);
         if !self.anims.is_empty()
             || flashing
@@ -648,8 +685,8 @@ impl Board {
         }
         stroke_round(painter, line, width, color);
 
-        let dir = vec2(a.dx as f32, a.dy as f32);
-        let perp = vec2(-a.dy as f32, a.dx as f32);
+        let dir = self.turned(vec2(a.dx as f32, a.dy as f32));
+        let perp = self.turned(vec2(-a.dy as f32, a.dx as f32));
         if head_size <= 0.0 {
             return;
         }
