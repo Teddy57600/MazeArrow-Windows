@@ -97,6 +97,8 @@ enum Card {
 }
 
 enum Action {
+    /// Met la partie en pause, ou la reprend.
+    TogglePause,
     /// Entre dans le défi du jour, ou en sort pour reprendre la partie normale.
     Daily,
     OpenStats,
@@ -212,6 +214,10 @@ pub struct App {
     levels_diff: usize,
     levels_page: i32,
     /// Vrai pendant le défi du jour : le niveau affiché est celui de la date `date`.
+    /// Pause : chronomètre arrêté, plateau voilé. `pause_at` et `resumed_at` animent le voile.
+    paused: bool,
+    pause_at: f64,
+    resumed_at: f64,
     daily: bool,
     /// Date du défi : année, mois, jour, et son numéro de jour. Fixe pendant le parcours automatique.
     date: (i32, u32, u32),
@@ -260,6 +266,9 @@ impl App {
             progress_shown: 0.0,
             levels_diff: 0,
             levels_page: 0,
+            paused: false,
+            pause_at: 0.0,
+            resumed_at: -10.0,
             daily: false,
             date: (2026, 1, 1),
             today: game::day_number(2026, 1, 1),
@@ -346,6 +355,7 @@ impl App {
         self.tutorial = 0;
         self.tutorial_end_at = None;
         self.board.top_inset = 0.0;
+        self.paused = false;
 
         let diff = self.s.difficulty;
         let number = self.s.levels[diff];
@@ -586,7 +596,7 @@ impl App {
     }
 
     fn resume_clock(&mut self) {
-        if !self.finished && self.tutorial == 0 {
+        if !self.finished && self.tutorial == 0 && !self.paused {
             self.clock.start();
         }
     }
@@ -599,6 +609,7 @@ impl App {
         self.pending_card = None;
         self.confetti = None;
         self.tutorial_end_at = None;
+        self.paused = false;
         self.level = game::create_tutorial();
         self.lives = 3;
         self.errors = 0;
@@ -665,6 +676,21 @@ impl App {
 
     fn apply(&mut self, action: Action, ctx: &egui::Context, now: f64) {
         match action {
+            Action::TogglePause => {
+                if self.paused {
+                    self.paused = false;
+                    self.resumed_at = now;
+                    self.board.input_enabled = true;
+                    self.resume_clock();
+                    sounds::pop(2);
+                } else if self.card == Card::None && self.pending_card.is_none() && !self.finished && self.tutorial == 0 {
+                    self.paused = true;
+                    self.pause_at = now;
+                    self.board.input_enabled = false;
+                    self.clock.stop();
+                    sounds::pop(0);
+                }
+            }
             Action::Daily => {
                 if self.daily {
                     self.leave_daily();
@@ -848,6 +874,16 @@ impl App {
         ctx.input(|i| {
             if i.key_pressed(Key::F11) {
                 actions.push(Action::ToggleFullscreen);
+            }
+            if self.paused {
+                // En pause, le clavier ne sert qu'à reprendre.
+                if i.key_pressed(Key::P) || i.key_pressed(Key::Space) || i.key_pressed(Key::Enter) || i.key_pressed(Key::Escape) {
+                    actions.push(Action::TogglePause);
+                }
+                return;
+            }
+            if i.key_pressed(Key::P) && !panel && !win && !fail {
+                actions.push(Action::TogglePause);
             }
             if i.key_pressed(Key::Escape) && self.card == Card::None && self.fullscreen {
                 actions.push(Action::ExitFullscreen);
@@ -1315,6 +1351,63 @@ impl App {
         });
         if response.should_close() {
             actions.push(Action::CloseOptions);
+        }
+    }
+
+    /// Pause : un voile cache le plateau, et le symbole pause surgit au centre dans un disque
+    /// entouré d'ondes qui s'élargissent. Un clic n'importe où reprend la partie.
+    fn pause_veil(&self, ui: &mut egui::Ui, rect: Rect, now: f64, actions: &mut Vec<Action>) {
+        const IN: f64 = 0.32;
+        const OUT: f64 = 0.2;
+        // Présence du voile : 0 = absent, 1 = complet. Il s'efface en douceur à la reprise.
+        let shown = if self.paused {
+            ((now - self.pause_at) / IN).clamp(0.0, 1.0) as f32
+        } else {
+            1.0 - ((now - self.resumed_at) / OUT).clamp(0.0, 1.0) as f32
+        };
+        if shown <= 0.0 {
+            return;
+        }
+        ui.ctx().request_repaint();
+        let th = &self.theme;
+        let painter = ui.painter_at(rect);
+        let fade = |c: Color32, a: f32| Color32::from_rgba_unmultiplied(c.r(), c.g(), c.b(), (255.0 * a.clamp(0.0, 1.0)) as u8);
+        painter.rect_filled(rect, 0.0, fade(th.bg, 0.97 * shown));
+
+        let center = rect.center() - vec2(0.0, 24.0);
+        let pop = if self.paused { ease_out_back(shown) } else { shown };
+        let radius = 62.0 * pop;
+        if self.paused {
+            // Ondes : deux anneaux qui partent du disque et s'effacent en s'élargissant.
+            for k in 0..2 {
+                let phase = ((now - self.pause_at) * 0.55 + k as f64 * 0.5).fract() as f32;
+                let ring = fade(th.accent, 0.45 * (1.0 - phase) * shown);
+                painter.circle_stroke(center, radius + 70.0 * phase, Stroke::new(3.0, ring));
+            }
+        }
+        painter.circle_filled(center, radius, fade(th.accent, shown));
+        // Symbole pause : deux barres aux bouts arrondis.
+        let (bar_w, bar_h, gap) = (15.0 * pop, 48.0 * pop, 16.0 * pop);
+        for side in [-1.0, 1.0] {
+            let bar = Rect::from_center_size(center + vec2(side * (gap + bar_w) / 2.0, 0.0), vec2(bar_w, bar_h));
+            painter.rect_filled(bar, bar_w / 2.0, fade(Color32::WHITE, shown));
+        }
+        painter.text(
+            center + vec2(0.0, 104.0),
+            Align2::CENTER_CENTER,
+            "Pause",
+            semibold(28.0),
+            fade(th.text, shown),
+        );
+        painter.text(
+            center + vec2(0.0, 136.0),
+            Align2::CENTER_CENTER,
+            t("Cliquez ou appuyez sur P pour reprendre", "Click or press P to resume"),
+            regular(14.0),
+            fade(th.subtext, shown),
+        );
+        if self.paused && ui.interact(rect, ui.scope_id().with("pause"), Sense::click()).clicked() {
+            actions.push(Action::TogglePause);
         }
     }
 
@@ -1813,6 +1906,28 @@ impl App {
                     self.s.stats.wins,
                     self.s.stats.mistakes
                 ));
+            }
+            40 => {
+                self.apply(Action::CloseStats, ctx, now);
+                self.apply(Action::TogglePause, ctx, now);
+                wait = 0.6;
+            }
+            41 => {
+                self.snap(ctx, &t, "13-pause");
+                t.log.push(format!(
+                    "Pause : active = {}, chronomètre arrêté = {}, plateau bloqué = {}",
+                    b(self.paused),
+                    b(self.clock.since.is_none()),
+                    b(!self.board.input_enabled)
+                ));
+            }
+            42 => {
+                self.apply(Action::TogglePause, ctx, now);
+                t.log.push(format!(
+                    "Reprise : pause = {}, chronomètre relancé = {}",
+                    b(self.paused),
+                    b(self.clock.since.is_some())
+                ));
                 t.log.push("Parcours terminé sans exception.".to_owned());
                 wait = 0.3;
             }
@@ -1923,13 +2038,25 @@ impl eframe::App for App {
             );
             if self.undo_available() {
                 // Annulation de la dernière erreur, une fois par niveau : petit bouton en bas à droite.
-                let corner = Rect::from_min_max(rect.min, rect.max - vec2(12.0, 3.0));
+                let corner = Rect::from_min_max(rect.min, rect.max - vec2(12.0, 33.0));
                 ui.scope_builder(UiBuilder::new().max_rect(corner).layout(Layout::bottom_up(Align::Max)), |ui| {
                     if pill(ui, &self.theme, Pill::Small, Some(ICON_UNDO), t("Annuler  ·  Ctrl+Z", "Undo  ·  Ctrl+Z"))
                         .on_hover_text(t("Annuler la dernière erreur, une fois par niveau (Ctrl+Z)", "Undo the last mistake, once per level (Ctrl+Z)"))
                         .clicked()
                     {
                         actions.push(Action::Undo);
+                    }
+                });
+            }
+            if self.tutorial == 0 && !self.finished {
+                // Pause : petit bouton en bas à droite.
+                let corner = Rect::from_min_max(rect.min, rect.max - vec2(12.0, 3.0));
+                ui.scope_builder(UiBuilder::new().max_rect(corner).layout(Layout::bottom_up(Align::Max)), |ui| {
+                    if pill(ui, &self.theme, Pill::Small, None, "Pause  ·  P")
+                        .on_hover_text(t("Mettre la partie en pause (P)", "Pause the game (P)"))
+                        .clicked()
+                    {
+                        actions.push(Action::TogglePause);
                     }
                 });
             }
@@ -1959,6 +2086,7 @@ impl eframe::App for App {
             if self.tutorial > 0 {
                 self.tutorial_banner(ui, rect, &mut actions);
             }
+            self.pause_veil(ui, rect, now, &mut actions);
         });
         for event in events {
             match event {

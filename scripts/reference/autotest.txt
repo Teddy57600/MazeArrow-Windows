@@ -24,4 +24,6 @@ Défi du jour : ouvert = True, 64 flèches, forme Anneau, vies=3 (attendu 3)
 Défi réussi : carte = True, défis réussis = 1 (attendu 1), série = 1 (attendu 1)
 Retour au jeu : défi fermé = True, difficulté 4 niveau 6
 Statistiques : carte = True, parties gagnées = 2, flèches bloquées = 5
+Pause : active = True, chronomètre arrêté = True, plateau bloqué = True
+Reprise : pause = False, chronomètre relancé = True
 Parcours terminé sans exception.

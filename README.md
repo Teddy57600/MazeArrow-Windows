@@ -81,6 +81,8 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Unlimited, useful hints**: the hint points at the arrow that frees the most other arrows, and
   brings it back into view when the board is zoomed or panned away. A preview of any arrow's path
   is also shown while the right mouse button is held.
+- **Pause**: the `P` key or the button at the bottom right stops the clock and hides the board
+  behind a veil, with a pause symbol that pops up in the middle of the window.
 - **Level progress bar** under the top bar: it fills up as the arrows leave the board.
 - **French and English interface**: the game follows the display language of Windows (French on
   a French Windows, English otherwise), and the language can be set in the options.
@@ -131,6 +133,7 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 | Restart the level | `R` |
 | Choose a level | `N`, or click the level name |
 | Options | `O` |
+| Pause | `P` |
 | Daily challenge | `D` |
 | Statistics | `S` |
 | Full screen | `F11` (`Esc` to leave) |
