@@ -84,6 +84,9 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Level progress bar** under the top bar: it fills up as the arrows leave the board.
 - **French and English interface**: the game follows the display language of Windows (French on
   a French Windows, English otherwise), and the language can be set in the options.
+- **Five sound sets**: marimba (the default), water drop, chime, harp, or the original "classic"
+  pops. The note rises when arrows leave in quick succession. All sounds are synthesized by the
+  game; no audio file is shipped.
 - **Light and dark themes**, with coloured or single-colour arrows.
 - **Zoom in, zoom out and pan**: the mouse wheel enlarges a large board or shrinks the display.
   A reduced size is kept for the next levels and the next launch; how far the display can shrink

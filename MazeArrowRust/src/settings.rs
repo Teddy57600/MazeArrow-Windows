@@ -106,6 +106,8 @@ pub struct Settings {
     pub freed_halo: bool,
     /// Langue de l'interface : "fr", "en", ou vide pour suivre celle de Windows.
     pub language: String,
+    /// Jeu de sons (indice de `sounds::SET_NAMES`) : 0 = marimba, par défaut.
+    pub sound_set: usize,
     pub daily: Daily,
     pub stats: Stats,
     /// Vrai pendant l'autotest : rien n'est lu ni écrit sur le disque.
@@ -136,6 +138,7 @@ impl Default for Settings {
             highlight_free: false,
             freed_halo: true,
             language: String::new(),
+            sound_set: 0,
             daily: Daily::default(),
             stats: Stats::default(),
             read_only: false,
@@ -192,6 +195,7 @@ impl Settings {
                 }
                 s.difficulty = s.difficulty.min(4);
                 s.progress_speed = s.progress_speed.min(2);
+                s.sound_set = s.sound_set.min(crate::sounds::SET_NAMES.len() - 1);
                 if s.rhythm_records != RHYTHM_RECORDS {
                     s.records.retain(|k, _| !k.starts_with("0n-") && !k.starts_with("0r-"));
                     s.rhythm_records = RHYTHM_RECORDS;

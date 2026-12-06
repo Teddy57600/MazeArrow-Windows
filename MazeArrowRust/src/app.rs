@@ -120,6 +120,8 @@ enum Action {
     SkipLevel,
     SetColored(bool),
     SetSound(bool),
+    /// Jeu de sons (indice de `sounds::SET_NAMES`).
+    SetSoundSet(usize),
     SetMinZoom(f32),
     OpenLevels,
     CloseLevels,
@@ -230,6 +232,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext<'_>, settings: Settings, autotest: Option<AutoTest>) -> Self {
         install_fonts(&cc.egui_ctx);
         sounds::set_enabled(settings.sound);
+        sounds::set_kind(settings.sound_set);
         let window = settings.window.clone();
         let mut app = Self {
             theme: Theme::new(settings.dark),
@@ -745,6 +748,11 @@ impl App {
                 self.board.freed_halo = self.s.freed_halo;
                 self.board.breathe = self.s.highlight_free;
             }
+            Action::SetSoundSet(kind) => {
+                self.s.sound_set = kind;
+                sounds::set_kind(kind);
+                sounds::pop(2); // pour entendre tout de suite le son choisi
+            }
             Action::SetMinZoom(min) => {
                 self.s.min_zoom = min as f64;
                 self.s.zoom = self.s.zoom.max(min as f64);
@@ -1176,11 +1184,12 @@ impl App {
             let room = (ctx.content_rect().height() - 164.0).max(200.0);
             egui::ScrollArea::vertical().max_height(room).auto_shrink([false, true]).show(ui, |ui| {
                 // Deux réglages courts par ligne, pour que la carte tienne dans la fenêtre.
-                let pair = |ui: &mut egui::Ui, left: (&str, &[(&str, bool)]), right: (&str, &[(&str, bool)])| {
+                // `left_width` : largeur de la colonne de gauche ; celle de droite prend le reste.
+                let pair = |ui: &mut egui::Ui, left_width: f32, left: (&str, &[(&str, bool)]), right: (&str, &[(&str, bool)])| {
                     let mut picked = (None, None);
                     ui.horizontal_top(|ui| {
                         for (side, (title, items)) in [left, right].into_iter().enumerate() {
-                            let width = if side == 0 { 192.0 } else { 240.0 };
+                            let width = if side == 0 { left_width } else { 452.0 - 14.0 - left_width };
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 section(ui, th, title);
@@ -1188,7 +1197,7 @@ impl App {
                                 if side == 0 { picked.0 = choice } else { picked.1 = choice }
                             });
                             if side == 0 {
-                                ui.add_space(20.0);
+                                ui.add_space(14.0);
                             }
                         }
                     });
@@ -1196,6 +1205,7 @@ impl App {
                 };
                 let (theme, language) = pair(
                     ui,
+                    192.0,
                     (t("THÈME", "THEME"), &[(t("Clair", "Light"), !s.dark), (t("Sombre", "Dark"), s.dark)]),
                     (
                         t("LANGUE", "LANGUAGE"),
@@ -1208,9 +1218,20 @@ impl App {
                 if let Some(i) = language {
                     actions.push(Action::SetLanguage(i));
                 }
-                section(ui, th, t("FLÈCHE BLOQUÉE", "BLOCKED ARROW"));
-                if let Some(i) = segments(ui, th, &[(t("3 vies par niveau", "3 lives per level"), !s.zen), (t("Zen, sans vies", "Zen, no lives"), s.zen)]) {
+                let (zen, motion) = pair(
+                    ui,
+                    256.0,
+                    (
+                        t("FLÈCHE BLOQUÉE", "BLOCKED ARROW"),
+                        &[(t("3 vies par niveau", "3 lives per level"), !s.zen), (t("Zen, sans vies", "Zen, no lives"), s.zen)],
+                    ),
+                    ("ANIMATIONS", &[(t("Complètes", "Full"), !s.reduced_motion), (t("Réduites", "Reduced"), s.reduced_motion)]),
+                );
+                if let Some(i) = zen {
                     actions.push(Action::SetZen(i == 1));
+                }
+                if let Some(i) = motion {
+                    actions.push(Action::SetReducedMotion(i == 1));
                 }
                 section(ui, th, t("DIFFICULTÉ", "DIFFICULTY"));
                 if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
@@ -1236,6 +1257,7 @@ impl App {
                 });
                 let (arrows, free) = pair(
                     ui,
+                    198.0,
                     (t("FLÈCHES", "ARROWS"), &[(t("Colorées", "Coloured"), s.colored), (t("Une couleur", "One colour"), !s.colored)]),
                     (
                         t("AIDE : FLÈCHES LIBÉRÉES", "AID: FREED ARROWS"),
@@ -1252,21 +1274,24 @@ impl App {
                 if let Some(i) = free {
                     actions.push(Action::SetFreeAid(i));
                 }
-                let (sound, motion) = pair(
+                section(ui, th, t("SON DES FLÈCHES", "ARROW SOUND"));
+                let sets: Vec<(&str, bool)> =
+                    sounds::SET_NAMES.iter().enumerate().map(|(i, (fr, en))| (t(fr, en), i == s.sound_set)).collect();
+                if let Some(i) = segments(ui, th, &sets) {
+                    actions.push(Action::SetSoundSet(i));
+                }
+                let current = MIN_ZOOMS.iter().position(|(_, _, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
+                let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (fr, en, _))| (t(fr, en), current == Some(i))).collect();
+                let (sound, zoom) = pair(
                     ui,
+                    166.0,
                     (t("SONS", "SOUND"), &[(t("Activés", "On"), s.sound), (t("Coupés", "Off"), !s.sound)]),
-                    ("ANIMATIONS", &[(t("Complètes", "Full"), !s.reduced_motion), (t("Réduites", "Reduced"), s.reduced_motion)]),
+                    (t("ZOOM ARRIÈRE MAXIMAL (MOLETTE)", "MAXIMUM ZOOM OUT (WHEEL)"), &items),
                 );
                 if let Some(i) = sound {
                     actions.push(Action::SetSound(i == 0));
                 }
-                if let Some(i) = motion {
-                    actions.push(Action::SetReducedMotion(i == 1));
-                }
-                section(ui, th, t("ZOOM ARRIÈRE MAXIMAL (MOLETTE)", "MAXIMUM ZOOM OUT (WHEEL)"));
-                let current = MIN_ZOOMS.iter().position(|(_, _, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
-                let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (fr, en, _))| (t(fr, en), current == Some(i))).collect();
-                if let Some(i) = segments(ui, th, &items) {
+                if let Some(i) = zoom {
                     actions.push(Action::SetMinZoom(MIN_ZOOMS[i].2));
                 }
             });
