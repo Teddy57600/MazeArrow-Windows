@@ -21,6 +21,32 @@ pub struct SavedGame {
     pub undo_used: bool,
 }
 
+/// Défi du jour : dernier jour réussi (numéro de jour, 0 = jamais), série en cours à ce jour-là,
+/// meilleure série, nombre de défis réussis, et résultat du dernier défi réussi.
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Daily {
+    pub last_day: i32,
+    pub streak: i32,
+    pub best_streak: i32,
+    pub done: i32,
+    pub stars: i32,
+    pub time: f64,
+}
+
+/// Compteurs de jeu, tenus depuis la version 1.10.0 (tutoriel exclu).
+#[derive(Serialize, Deserialize, Clone, Default)]
+#[serde(rename_all = "PascalCase", default)]
+pub struct Stats {
+    pub arrows_out: i64,
+    pub mistakes: i64,
+    pub wins: i64,
+    pub perfect: i64,
+    pub best_combo: i32,
+    pub hints: i64,
+    pub play_seconds: f64,
+}
+
 /// Meilleur résultat obtenu sur un niveau.
 #[derive(Serialize, Deserialize, Clone, Default)]
 #[serde(rename_all = "PascalCase", default)]
@@ -80,6 +106,8 @@ pub struct Settings {
     pub freed_halo: bool,
     /// Langue de l'interface : "fr", "en", ou vide pour suivre celle de Windows.
     pub language: String,
+    pub daily: Daily,
+    pub stats: Stats,
     /// Vrai pendant l'autotest : rien n'est lu ni écrit sur le disque.
     #[serde(skip)]
     pub read_only: bool,
@@ -108,6 +136,8 @@ impl Default for Settings {
             highlight_free: false,
             freed_halo: true,
             language: String::new(),
+            daily: Daily::default(),
+            stats: Stats::default(),
             read_only: false,
         }
     }

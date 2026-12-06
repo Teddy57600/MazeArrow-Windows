@@ -60,6 +60,10 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Endless levels**, always solvable, and always the same for a given level number.
 - **Guided tutorial** on first launch: three short steps on a small practice board. It can be
   skipped, and replayed later from the options.
+- **Daily challenge**: one board a day, the same for every player, with a streak of consecutive
+  days. The game in progress is set aside and resumed afterwards.
+- **Statistics**: levels cleared and stars per difficulty, daily challenges and streaks, arrows
+  sent out, mistakes, best combo, hints and time played.
 - **Level selection screen**: every level reached can be replayed, with its best star rating and
   best time.
 - **Undo for the last mistake**, once per level: the life and the star are given back.
@@ -124,6 +128,8 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 | Restart the level | `R` |
 | Choose a level | `N`, or click the level name |
 | Options | `O` |
+| Daily challenge | `D` |
+| Statistics | `S` |
 | Full screen | `F11` (`Esc` to leave) |
 | Next level (after a win) | `Enter` or `Space` |
 

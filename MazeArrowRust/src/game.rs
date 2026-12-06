@@ -663,6 +663,32 @@ pub fn create_level(difficulty: usize, number: i32, speed: usize) -> Level {
     level
 }
 
+/// Numéro du jour (jours écoulés depuis le 1er janvier 1970) d'une date du calendrier.
+pub fn day_number(year: i32, month: u32, day: u32) -> i32 {
+    let y = if month <= 2 { year - 1 } else { year };
+    let era = y.div_euclid(400);
+    let yoe = y.rem_euclid(400);
+    let m = month as i32;
+    let doy = (153 * (if m > 2 { m - 3 } else { m + 9 }) + 2) / 5 + day as i32 - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+/// Défi du jour : une silhouette d'environ 300 cases, la même pour tous les joueurs un jour
+/// donné. Les silhouettes se suivent de jour en jour.
+pub fn create_daily(day: i32) -> Level {
+    let (name, shape) = SHAPES[day.rem_euclid(SHAPES.len() as i32) as usize];
+    let mut side = 15;
+    while side < MAX_SHAPE_SIDE && shape_cells(shape, side) < 300 {
+        side += 1;
+    }
+    let seed = day.wrapping_mul(7919).wrapping_add(987_654_321);
+    let mut level = generate(seed, side, side, Some(shape), 3, 9, 0.6);
+    level.shape_name = name;
+    level.difficulty_name = "Défi du jour";
+    level
+}
+
 /// Petit niveau fixe du tutoriel (6 × 4 cases, 8 flèches dont 4 libres), identique dans les deux versions.
 pub fn create_tutorial() -> Level {
     let mut level = generate(62, 6, 4, None, 2, 4, 0.5);
@@ -854,6 +880,22 @@ pub fn selftest() -> String {
         );
         let _ = writeln!(out, "  empreinte {} = {:016X}", name, print);
     }
+    // Défis du jour : 60 jours de suite, tous résolubles.
+    let mut print: u64 = 14_695_981_039_346_656_037;
+    let mut unsolved = 0;
+    for day in 20_000..20_060 {
+        let mut level = create_daily(day);
+        fingerprint(&mut print, &level);
+        while let Some((id, _, _)) = level.best_hint() {
+            level.remove(id);
+        }
+        if level.remaining() > 0 {
+            unsolved += 1;
+        }
+    }
+    failures += unsolved;
+    let _ = writeln!(out, "  empreinte Défis du jour = {:016X} (60 jours, {} non résolus)", print, unsolved);
+
     let tutorial = create_tutorial();
     let mut print: u64 = 14_695_981_039_346_656_037;
     fingerprint(&mut print, &tutorial);

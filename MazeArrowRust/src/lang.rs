@@ -43,6 +43,7 @@ pub fn name(fr: &'static str) -> &'static str {
         "Normale" => "Normal",
         "Rapide" => "Fast",
         "Tutoriel" => "Tutorial",
+        "Défi du jour" => "Daily challenge",
         "Rectangle" => "Rectangle",
         "Cœur" => "Heart",
         "Disque" => "Disc",

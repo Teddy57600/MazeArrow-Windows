@@ -93,9 +93,14 @@ enum Card {
     Fail,
     Options,
     Levels,
+    Stats,
 }
 
 enum Action {
+    /// Entre dans le défi du jour, ou en sort pour reprendre la partie normale.
+    Daily,
+    OpenStats,
+    CloseStats,
     Hint,
     Restart,
     NextLevel,
@@ -204,6 +209,11 @@ pub struct App {
     progress_shown: f32,
     levels_diff: usize,
     levels_page: i32,
+    /// Vrai pendant le défi du jour : le niveau affiché est celui de la date `date`.
+    daily: bool,
+    /// Date du défi : année, mois, jour, et son numéro de jour. Fixe pendant le parcours automatique.
+    date: (i32, u32, u32),
+    today: i32,
     fullscreen: bool,
     /// Plein écran à rétablir au démarrage, une fois la fenêtre affichée.
     start_fullscreen: bool,
@@ -247,6 +257,9 @@ impl App {
             progress_shown: 0.0,
             levels_diff: 0,
             levels_page: 0,
+            daily: false,
+            date: (2026, 1, 1),
+            today: game::day_number(2026, 1, 1),
             fullscreen: false,
             start_fullscreen: window.as_ref().is_some_and(|w| w.fullscreen),
             was_maximized: window.as_ref().is_some_and(|w| w.maximized),
@@ -258,6 +271,7 @@ impl App {
             autotest,
             s: settings,
         };
+        app.refresh_today();
         app.board.colored = app.s.colored;
         app.board.effects = !app.s.reduced_motion;
         app.board.breathe = app.s.highlight_free;
@@ -285,6 +299,42 @@ impl App {
         }
     }
 
+    /// Relit la date du jour (sauf pendant le parcours automatique, qui joue toujours le même défi).
+    fn refresh_today(&mut self) {
+        // `read_only` et non `autotest` : ce dernier est retiré de `self` le temps de chaque étape.
+        if !self.s.read_only {
+            self.date = crate::win::today();
+            self.today = game::day_number(self.date.0, self.date.1, self.date.2);
+        }
+    }
+
+    /// Série de défis en cours : elle tient tant que le défi d'hier ou d'aujourd'hui a été réussi.
+    fn streak(&self) -> i32 {
+        if self.s.daily.last_day >= self.today - 1 { self.s.daily.streak } else { 0 }
+    }
+
+    fn date_text(&self) -> String {
+        let (y, m, d) = self.date;
+        if lang::english() { format!("{y}-{m:02}-{d:02}") } else { format!("{d:02}/{m:02}/{y}") }
+    }
+
+    /// Entre dans le défi du jour ; la partie normale en cours est mise de côté pour le retour.
+    fn enter_daily(&mut self) {
+        if self.daily || self.tutorial > 0 || self.card != Card::None || self.pending_card.is_some() {
+            return;
+        }
+        self.save_progress();
+        self.refresh_today();
+        self.daily = true;
+        self.load_level(false);
+    }
+
+    /// Quitte le défi du jour et reprend la partie normale là où elle en était.
+    fn leave_daily(&mut self) {
+        self.daily = false;
+        self.load_level(true);
+    }
+
     fn load_level(&mut self, restore: bool) {
         self.remember_zoom();
         if self.tutorial > 0 {
@@ -307,7 +357,10 @@ impl App {
         self.undo_used = false;
         let mut base = 0.0;
 
-        if let Some(saved) = self.s.current.take() {
+        if self.daily {
+            // Défi du jour : jamais repris d'une sauvegarde, et celle de la partie normale est gardée.
+            self.level = game::create_daily(self.today);
+        } else if let Some(saved) = self.s.current.take() {
             if restore
                 && saved.gen_version == game::GEN_VERSION
                 && saved.difficulty == diff
@@ -377,6 +430,8 @@ impl App {
         let elapsed = self.clock.elapsed();
         self.combo = if elapsed - self.last_remove_at < 1.6 { self.combo + 1 } else { 0 };
         self.last_remove_at = elapsed;
+        self.s.stats.arrows_out += 1;
+        self.s.stats.best_combo = self.s.stats.best_combo.max(self.combo + 1);
         if self.level.remaining() == 0 {
             self.win(now);
         } else {
@@ -398,6 +453,7 @@ impl App {
 
         self.errors += 1;
         self.combo = 0;
+        self.s.stats.mistakes += 1;
         if !self.s.zen {
             self.lives -= 1;
         }
@@ -406,6 +462,7 @@ impl App {
         }
         self.finished = true;
         self.clock.stop();
+        self.s.stats.play_seconds += self.clock.elapsed();
         self.board.input_enabled = false;
         self.pending_card = Some((now + 0.45, Card::Fail));
     }
@@ -420,6 +477,44 @@ impl App {
         let (diff, number) = (self.s.difficulty, self.level_number);
         let elapsed = self.clock.elapsed();
         self.win_stars = stars;
+        self.s.stats.wins += 1;
+        self.s.stats.play_seconds += elapsed;
+        if self.errors == 0 {
+            self.s.stats.perfect += 1;
+        }
+        let err = match self.errors {
+            0 => t("sans aucune erreur", "with no mistakes").to_owned(),
+            1 => t("1 erreur", "1 mistake").to_owned(),
+            n => format!("{n} {}", t("erreurs", "mistakes")),
+        };
+        // Animations complètes : la carte attend la fin de l'onde et du tour du plateau.
+        let delay = if self.s.reduced_motion { 0.52 } else { 1.3 };
+        if self.daily {
+            // Défi du jour : seule la première réussite de la journée fait avancer la série.
+            let today = self.today;
+            let d = &mut self.s.daily;
+            if d.last_day != today {
+                d.streak = if d.last_day == today - 1 { d.streak + 1 } else { 1 };
+                d.best_streak = d.best_streak.max(d.streak);
+                d.done += 1;
+                d.last_day = today;
+                d.stars = stars;
+                d.time = elapsed;
+            } else {
+                d.stars = d.stars.max(stars);
+                d.time = d.time.min(elapsed);
+            }
+            let streak = d.streak;
+            self.s.save();
+            let days = if streak == 1 { t("1 jour", "1 day").to_owned() } else { format!("{streak} {}", t("jours", "days")) };
+            self.win_lines = [
+                format!("{} {} {} {}, {err}", t("Défi du", "Challenge of"), self.date_text(), t("en", "in"), format_time(elapsed)),
+                format!("{} {days}", t("Série :", "Streak:")),
+            ];
+            self.pending_card = Some((now + delay, Card::Win));
+            self.confetti = Some(Confetti::new(today, now));
+            return;
+        }
         self.s.total_stars += stars;
         self.s.levels[diff] = number + 1;
         self.s.unlocked[diff] = self.s.unlocked[diff].max(number + 1);
@@ -431,17 +526,10 @@ impl App {
         self.s.current = None;
         self.s.save();
 
-        let err = match self.errors {
-            0 => t("sans aucune erreur", "with no mistakes").to_owned(),
-            1 => t("1 erreur", "1 mistake").to_owned(),
-            n => format!("{n} {}", t("erreurs", "mistakes")),
-        };
         self.win_lines = [
             format!("{} {number} {} {}, {err}", t("Niveau", "Level"), t("en", "in"), format_time(elapsed)),
             format!("{} {}", self.s.total_stars, t("étoiles au total", "stars in total")),
         ];
-        // Animations complètes : la carte attend la fin de l'onde et du tour du plateau.
-        let delay = if self.s.reduced_motion { 0.52 } else { 1.3 };
         self.pending_card = Some((now + delay, Card::Win));
         self.confetti = Some(Confetti::new(number * 31 + diff as i32, now));
     }
@@ -476,7 +564,8 @@ impl App {
 
     fn save_progress(&mut self) {
         self.remember_zoom();
-        if self.tutorial == 0 && !self.finished {
+        // Pendant le défi du jour, la sauvegarde de la partie normale n'est pas touchée.
+        if self.tutorial == 0 && !self.finished && !self.daily {
             let removed: Vec<usize> = self.level.arrows.iter().filter(|a| a.removed).map(|a| a.id).collect();
             self.s.current = (!removed.is_empty() || self.errors > 0).then(|| SavedGame {
                 gen_version: game::GEN_VERSION,
@@ -573,9 +662,26 @@ impl App {
 
     fn apply(&mut self, action: Action, ctx: &egui::Context, now: f64) {
         match action {
+            Action::Daily => {
+                if self.daily {
+                    self.leave_daily();
+                } else {
+                    self.enter_daily();
+                }
+            }
+            Action::OpenStats => {
+                if matches!(self.card, Card::None | Card::Levels) && self.pending_card.is_none() {
+                    self.card = Card::Stats;
+                    self.clock.stop();
+                }
+            }
+            Action::CloseStats => {
+                self.card = Card::None;
+                self.resume_clock();
+            }
             Action::Hint => {
-                if !self.finished {
-                    self.board.show_hint(&self.level, now);
+                if !self.finished && self.board.show_hint(&self.level, now) && self.tutorial == 0 {
+                    self.s.stats.hints += 1;
                 }
             }
             Action::Restart => {
@@ -585,7 +691,14 @@ impl App {
                     self.load_level(false);
                 }
             }
-            Action::NextLevel => self.load_level(false),
+            Action::NextLevel => {
+                // Défi réussi : retour à la partie normale. Défi raté : nouvel essai.
+                if self.daily && self.level.remaining() == 0 {
+                    self.leave_daily();
+                } else {
+                    self.load_level(false);
+                }
+            }
             Action::Undo => self.undo(),
             Action::OpenOptions => {
                 if !self.finished {
@@ -690,6 +803,7 @@ impl App {
             }
             Action::PickLevel(number) => {
                 if number <= self.s.unlocked[self.levels_diff] {
+                    self.daily = false;
                     self.s.difficulty = self.levels_diff;
                     self.s.levels[self.levels_diff] = number;
                     self.load_level(false);
@@ -704,6 +818,7 @@ impl App {
                 if self.tutorial == 0 {
                     self.save_progress(); // la partie en cours sera reprise après le tutoriel
                 }
+                self.daily = false;
                 self.start_tutorial();
             }
             Action::ToggleFullscreen => self.set_fullscreen(ctx, !self.fullscreen, now),
@@ -712,13 +827,14 @@ impl App {
     }
 
     fn reload_from_options(&mut self) {
+        self.daily = false; // changer de difficulté ou de niveau ramène à la partie normale
         self.load_level(false);
         self.card = Card::Options;
         self.clock.stop();
     }
 
     fn keys(&mut self, ctx: &egui::Context, actions: &mut Vec<Action>) {
-        let panel = matches!(self.card, Card::Options | Card::Levels);
+        let panel = matches!(self.card, Card::Options | Card::Levels | Card::Stats);
         let win = self.card == Card::Win;
         let fail = self.card == Card::Fail;
         ctx.input(|i| {
@@ -745,6 +861,12 @@ impl App {
             }
             if i.key_pressed(Key::N) && !panel && !win && !fail {
                 actions.push(Action::OpenLevels);
+            }
+            if i.key_pressed(Key::D) && !panel && !win && !fail && self.tutorial == 0 {
+                actions.push(Action::Daily);
+            }
+            if i.key_pressed(Key::S) && !i.modifiers.ctrl && !panel && !win && !fail {
+                actions.push(Action::OpenStats);
             }
         });
         if !panel && ctx.input(|i| i.key_pressed(Key::Num0) || i.key_pressed(Key::Home)) {
@@ -826,12 +948,16 @@ impl App {
         // À gauche : niveau (cliquable, ouvre la sélection) et sous-titre
         let title_text = if self.tutorial > 0 {
             t("Tutoriel", "Tutorial").to_owned()
+        } else if self.daily {
+            t("Défi du jour", "Daily challenge").to_owned()
         } else {
             format!("{} {}", t("Niveau", "Level"), self.level_number)
         };
         let title = layout(&title_text, semibold(21.0), th.text);
         let sub_text = if self.tutorial > 0 {
             t("Trois étapes pour apprendre les règles", "Three steps to learn the rules").to_owned()
+        } else if self.daily {
+            format!("{}  ·  {}", self.date_text(), lang::name(self.level.shape_name))
         } else if self.s.difficulty == 0 {
             let speed = lang::name(game::SPEED_NAMES[self.s.progress_speed]).to_lowercase();
             let pace = if lang::english() { format!("{speed} pace") } else { format!("progression {speed}") };
@@ -966,8 +1092,10 @@ impl App {
         let th = &self.theme;
         self.modal(Margin::symmetric(44, 30)).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let title = if self.daily { t("Défi réussi", "Challenge complete") } else { t("Niveau terminé", "Level cleared") };
+            let next = if self.daily { t("Retour au jeu", "Back to the game") } else { t("Niveau suivant", "Next level") };
             let width = [
-                text_width(ui, t("Niveau terminé", "Level cleared"), semibold(26.0)),
+                text_width(ui, title, semibold(26.0)),
                 text_width(ui, &self.win_lines[0], regular(14.5)),
                 text_width(ui, &self.win_lines[1], regular(14.5)),
                 178.0,
@@ -976,7 +1104,7 @@ impl App {
             .fold(0.0, f32::max);
             ui.set_width(width.ceil());
             ui.vertical_centered(|ui| {
-                label(ui, t("Niveau terminé", "Level cleared"), semibold(26.0), th.text);
+                label(ui, title, semibold(26.0), th.text);
                 ui.add_space(12.0);
                 let (rect, _) = ui.allocate_exact_size(vec2(178.0, 56.0), Sense::hover());
                 // Chaque étoile gagnée s'allume à son tour, en grossissant un peu trop avant de se poser.
@@ -1004,7 +1132,7 @@ impl App {
                 label(ui, &self.win_lines[0], regular(14.5), th.subtext);
                 label(ui, &self.win_lines[1], regular(14.5), th.subtext);
                 ui.add_space(22.0);
-                if pill(ui, th, Pill::Primary, None, t("Niveau suivant", "Next level")).clicked() {
+                if pill(ui, th, Pill::Primary, None, next).clicked() {
                     actions.push(Action::NextLevel);
                 }
             });
@@ -1165,6 +1293,63 @@ impl App {
         }
     }
 
+    /// Carte des statistiques : résultats par difficulté (tirés des records), défi du jour, et
+    /// compteurs de jeu tenus depuis la version 1.10.0.
+    fn stats_card(&self, ctx: &egui::Context, actions: &mut Vec<Action>) {
+        let th = &self.theme;
+        let s = &self.s;
+        let response = self.modal(Margin::symmetric(34, 26)).show(ctx, |ui| {
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            ui.set_width(400.0);
+            label(ui, t("Statistiques", "Statistics"), semibold(24.0), th.text);
+            let row = |ui: &mut egui::Ui, name: &str, value: String| {
+                let (rect, _) = ui.allocate_exact_size(vec2(400.0, 23.0), Sense::hover());
+                let p = ui.painter();
+                p.text(rect.left_center(), Align2::LEFT_CENTER, name, regular(14.0), th.subtext);
+                p.text(rect.right_center(), Align2::RIGHT_CENTER, value, semibold(14.0), th.text);
+            };
+
+            section(ui, th, t("NIVEAUX TERMINÉS ET ÉTOILES", "LEVELS CLEARED AND STARS"));
+            let (mut all_levels, mut all_stars) = (0, 0);
+            for (diff, name) in game::DIFFICULTY_NAMES.iter().enumerate() {
+                // La difficulté progressive tient un jeu de records par rythme : on les additionne.
+                let prefixes: &[&str] = if diff == 0 { &["0-", "0n-", "0r-"] } else { &[] };
+                let own = format!("{diff}-");
+                let mine = |k: &str| if diff == 0 { prefixes.iter().any(|p| k.starts_with(p)) } else { k.starts_with(&own) };
+                let records: Vec<&LevelRecord> = s.records.iter().filter(|(k, _)| mine(k)).map(|(_, r)| r).collect();
+                let stars: i32 = records.iter().map(|r| r.stars).sum();
+                all_levels += records.len();
+                all_stars += stars;
+                row(ui, lang::name(name), format!("{}  ·  {}", records.len(), stars_text(stars)));
+            }
+            row(ui, "Total", format!("{all_levels}  ·  {}", stars_text(all_stars)));
+
+            section(ui, th, t("DÉFI DU JOUR", "DAILY CHALLENGE"));
+            row(ui, t("Défis réussis", "Challenges completed"), s.daily.done.to_string());
+            row(ui, t("Série en cours", "Current streak"), self.streak().to_string());
+            row(ui, t("Meilleure série", "Best streak"), s.daily.best_streak.to_string());
+
+            section(ui, th, t("DEPUIS LA VERSION 1.10", "SINCE VERSION 1.10"));
+            row(ui, t("Parties gagnées", "Games won"), s.stats.wins.to_string());
+            row(ui, t("Dont sans aucune erreur", "Of which with no mistakes"), s.stats.perfect.to_string());
+            row(ui, t("Flèches sorties", "Arrows sent out"), s.stats.arrows_out.to_string());
+            row(ui, t("Flèches bloquées", "Blocked arrows"), s.stats.mistakes.to_string());
+            row(ui, t("Meilleur enchaînement", "Best combo"), format!("×{}", s.stats.best_combo));
+            row(ui, t("Indices demandés", "Hints asked"), s.stats.hints.to_string());
+            row(ui, t("Temps de jeu", "Time played"), format_time(s.stats.play_seconds));
+
+            ui.add_space(16.0);
+            ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                if pill(ui, th, Pill::Primary, None, t("Fermer", "Close")).clicked() {
+                    actions.push(Action::CloseStats);
+                }
+            });
+        });
+        if response.should_close() {
+            actions.push(Action::CloseStats);
+        }
+    }
+
     fn levels_summary(&self) -> String {
         let prefix = self.s.record_prefix(self.levels_diff);
         let records: Vec<&LevelRecord> =
@@ -1269,6 +1454,10 @@ impl App {
             let footer = ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if pill(ui, th, Pill::Primary, None, t("Fermer", "Close")).clicked() {
                     actions.push(Action::CloseLevels);
+                }
+                ui.add_space(10.0);
+                if pill(ui, th, Pill::Normal, None, t("Statistiques", "Statistics")).on_hover_text("(S)").clicked() {
+                    actions.push(Action::OpenStats);
                 }
                 ui.add_space(16.0);
                 if pill_enabled(ui, th, Pill::Normal, None, "▶", first + PAGE_SIZE <= unlocked).clicked() {
@@ -1544,6 +1733,61 @@ impl App {
                     self.lives,
                     b(self.card != Card::Fail)
                 ));
+                // Défi du jour (date fixe pendant le parcours) : joué jusqu'au bout.
+                self.apply(Action::Daily, ctx, now);
+                wait = 0.6;
+            }
+            34 => {
+                t.log.push(format!(
+                    "Défi du jour : ouvert = {}, {} flèches, forme {}, vies={} (attendu 3)",
+                    b(self.daily),
+                    self.level.arrows.len(),
+                    self.level.shape_name,
+                    self.lives
+                ));
+                self.snap(ctx, &t, "10-defi");
+            }
+            35 => {
+                if self.level.remaining() > 0 {
+                    self.test_click(true, now);
+                    wait = 0.04;
+                    advance = false;
+                } else {
+                    wait = 2.0;
+                }
+            }
+            36 => {
+                self.snap(ctx, &t, "11-defi-reussi");
+                t.log.push(format!(
+                    "Défi réussi : carte = {}, défis réussis = {} (attendu 1), série = {} (attendu 1)",
+                    b(self.card == Card::Win),
+                    self.s.daily.done,
+                    self.streak()
+                ));
+            }
+            37 => {
+                // Étape à part : la capture précédente est prise à l'image suivante.
+                self.apply(Action::NextLevel, ctx, now);
+                wait = 0.5;
+            }
+            38 => {
+                t.log.push(format!(
+                    "Retour au jeu : défi fermé = {}, difficulté {} niveau {}",
+                    b(!self.daily),
+                    self.s.difficulty,
+                    self.level_number
+                ));
+                self.apply(Action::OpenStats, ctx, now);
+                wait = 0.3;
+            }
+            39 => {
+                self.snap(ctx, &t, "12-statistiques");
+                t.log.push(format!(
+                    "Statistiques : carte = {}, parties gagnées = {}, flèches bloquées = {}",
+                    b(self.card == Card::Stats),
+                    self.s.stats.wins,
+                    self.s.stats.mistakes
+                ));
                 t.log.push("Parcours terminé sans exception.".to_owned());
                 wait = 0.3;
             }
@@ -1664,6 +1908,29 @@ impl eframe::App for App {
                     }
                 });
             }
+            if self.tutorial == 0 {
+                // Défi du jour : petit bouton en bas à gauche, coché quand le défi du jour est réussi.
+                let corner = Rect::from_min_max(rect.min + vec2(12.0, 0.0), rect.max - vec2(0.0, 3.0));
+                ui.scope_builder(UiBuilder::new().max_rect(corner).layout(Layout::bottom_up(Align::Min)), |ui| {
+                    let done = self.s.daily.last_day == self.today;
+                    let text = if self.daily {
+                        t("◀  Retour au jeu", "◀  Back to the game")
+                    } else if done {
+                        t("Défi du jour  ✓", "Daily challenge  ✓")
+                    } else {
+                        t("Défi du jour", "Daily challenge")
+                    };
+                    let streak = self.streak();
+                    let hover = if lang::english() {
+                        format!("One board a day, the same for everyone (D). Streak: {streak}")
+                    } else {
+                        format!("Un plateau par jour, le même pour tous (D). Série : {streak}")
+                    };
+                    if pill(ui, &self.theme, Pill::Small, None, text).on_hover_text(hover).clicked() {
+                        actions.push(Action::Daily);
+                    }
+                });
+            }
             if self.tutorial > 0 {
                 self.tutorial_banner(ui, rect, &mut actions);
             }
@@ -1685,6 +1952,7 @@ impl eframe::App for App {
             Card::Fail => self.fail_card(&ctx, &mut actions),
             Card::Options => self.options_card(&ctx, &mut actions),
             Card::Levels => self.levels_card(&ctx, &mut actions),
+            Card::Stats => self.stats_card(&ctx, &mut actions),
             Card::None => {}
         }
         if self.confetti.as_ref().is_some_and(|c| !c.draw(&ctx, board_rect, &self.theme, now)) {

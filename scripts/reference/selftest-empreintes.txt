@@ -5,6 +5,7 @@ empreinte Difficile = E64C0F9A9D26A2E0
 empreinte Expert = 2611BD25482E45DC
 empreinte Progressive normale = 8701FB492AB0486C
 empreinte Progressive rapide = D1806DC14EC2352A
+empreinte Défis du jour = 6F9799BC4EC894F4 (60 jours, 0 non résolus)
 empreinte Tutoriel = 967867EFE2CADAAE (8 flèches, 4 libres)
 empreinte Indices = BF04DB39F33F2DC0 (150 niveaux, 0 non vidés)
 empreinte Indices des rythmes = 2A5214A41326FDD9 (60 niveaux, 0 non vidés)

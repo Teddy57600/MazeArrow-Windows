@@ -16,6 +16,7 @@ unsafe extern "system" {
     fn CreateMutexW(attributes: *const c_void, initial_owner: i32, name: *const u16) -> isize;
     fn GetLastError() -> u32;
     fn GetUserDefaultUILanguage() -> u16;
+    fn GetLocalTime(time: *mut [u16; 8]);
 }
 
 #[link(name = "winmm")]
@@ -72,6 +73,14 @@ pub fn virtual_screen() -> (f64, f64, f64, f64) {
             GetSystemMetrics(79) as f64,
         )
     }
+}
+
+/// Date du jour, à l'heure locale : année, mois, jour.
+pub fn today() -> (i32, u32, u32) {
+    // SYSTEMTIME : année, mois, jour de la semaine, jour, heure, minute, seconde, millisecondes.
+    let mut time = [0u16; 8];
+    unsafe { GetLocalTime(&mut time) };
+    (time[0] as i32, time[1] as u32, time[3] as u32)
 }
 
 /// Vrai si la langue d'affichage de Windows, pour cet utilisateur, est le français.
