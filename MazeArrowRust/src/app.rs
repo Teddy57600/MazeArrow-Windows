@@ -7,6 +7,7 @@ use crate::game::{self, Level};
 use crate::lang::{self, t};
 use crate::settings::{LevelRecord, SavedGame, Settings, WindowPlacement};
 use crate::sounds;
+use crate::theme::THEME_NAMES;
 use crate::theme::{Theme, mix};
 use eframe::egui::{
     self, Align, Align2, Color32, CursorIcon, FontFamily, FontId, Frame, Key, Layout, Margin, Rect, Sense, Stroke,
@@ -109,7 +110,8 @@ enum Action {
     Undo,
     OpenOptions,
     CloseOptions,
-    SetDark(bool),
+    /// Thème (indice de `THEME_NAMES`).
+    SetTheme(usize),
     SetZen(bool),
     SetDifficulty(usize),
     SetSpeed(usize),
@@ -241,7 +243,7 @@ impl App {
         sounds::set_kind(settings.sound_set);
         let window = settings.window.clone();
         let mut app = Self {
-            theme: Theme::new(settings.dark),
+            theme: Theme::new(settings.theme_id()),
             level: game::create_level(0, 1, 0),
             level_number: 1,
             board: Board::new(),
@@ -740,10 +742,11 @@ impl App {
                 self.s.save();
                 self.resume_clock();
             }
-            Action::SetDark(dark) => {
-                if dark != self.s.dark {
-                    self.s.dark = dark;
-                    self.theme = Theme::new(dark);
+            Action::SetTheme(id) => {
+                if id != self.s.theme_id() {
+                    self.theme = Theme::new(id);
+                    self.s.theme = id as i32;
+                    self.s.dark = self.theme.dark;
                 }
             }
             Action::SetZen(zen) => {
@@ -1212,7 +1215,7 @@ impl App {
         let s = &self.s;
         let response = self.modal(Margin::symmetric(34, 26)).show(ctx, |ui| {
             ui.spacing_mut().item_spacing = Vec2::ZERO;
-            ui.set_width(452.0);
+            ui.set_width(480.0);
             label(ui, "Options", semibold(24.0), th.text);
 
             // Les réglages défilent quand la fenêtre est trop basse pour la carte entière
@@ -1225,7 +1228,7 @@ impl App {
                     let mut picked = (None, None);
                     ui.horizontal_top(|ui| {
                         for (side, (title, items)) in [left, right].into_iter().enumerate() {
-                            let width = if side == 0 { left_width } else { 452.0 - 14.0 - left_width };
+                            let width = if side == 0 { left_width } else { 480.0 - 14.0 - left_width };
                             ui.allocate_ui_with_layout(vec2(width, 0.0), Layout::top_down(Align::Min), |ui| {
                                 ui.set_width(width);
                                 section(ui, th, title);
@@ -1239,24 +1242,30 @@ impl App {
                     });
                     picked
                 };
-                let (theme, language) = pair(
+                section(ui, th, t("THÈME", "THEME"));
+                let themes: Vec<(&str, bool)> =
+                    THEME_NAMES.iter().enumerate().map(|(i, (fr, en))| (t(fr, en), i == s.theme_id())).collect();
+                if let Some(i) = segments(ui, th, &themes) {
+                    actions.push(Action::SetTheme(i));
+                }
+                let (language, sound) = pair(
                     ui,
-                    192.0,
-                    (t("THÈME", "THEME"), &[(t("Clair", "Light"), !s.dark), (t("Sombre", "Dark"), s.dark)]),
+                    232.0,
                     (
                         t("LANGUE", "LANGUAGE"),
                         &[("Auto", s.language != "fr" && s.language != "en"), ("Français", s.language == "fr"), ("English", s.language == "en")],
                     ),
+                    (t("SONS", "SOUND"), &[(t("Activés", "On"), s.sound), (t("Coupés", "Off"), !s.sound)]),
                 );
-                if let Some(i) = theme {
-                    actions.push(Action::SetDark(i == 1));
-                }
                 if let Some(i) = language {
                     actions.push(Action::SetLanguage(i));
                 }
+                if let Some(i) = sound {
+                    actions.push(Action::SetSound(i == 0));
+                }
                 let (zen, motion) = pair(
                     ui,
-                    256.0,
+                    262.0,
                     (
                         t("FLÈCHE BLOQUÉE", "BLOCKED ARROW"),
                         &[(t("3 vies par niveau", "3 lives per level"), !s.zen), (t("Zen, sans vies", "Zen, no lives"), s.zen)],
@@ -1273,11 +1282,26 @@ impl App {
                 if let Some(i) = segments(ui, th, &difficulty_items(s.difficulty)) {
                     actions.push(Action::SetDifficulty(i));
                 }
-                section(ui, th, t("RYTHME DE LA DIFFICULTÉ PROGRESSIVE", "PACE OF THE PROGRESSIVE DIFFICULTY"));
                 let speeds: Vec<(&str, bool)> =
                     game::SPEED_NAMES.iter().enumerate().map(|(i, n)| (lang::name(n), i == s.progress_speed)).collect();
-                if let Some(i) = segments(ui, th, &speeds) {
+                let (speed, free) = pair(
+                    ui,
+                    230.0,
+                    (t("RYTHME DU MODE PROGRESSIF", "PACE OF PROGRESSIVE MODE"), &speeds),
+                    (
+                        t("AIDE : FLÈCHES LIBÉRÉES", "AID: FREED ARROWS"),
+                        &[
+                            (t("Aucune", "None"), !s.freed_halo && !s.highlight_free),
+                            (t("Brève", "Brief"), s.freed_halo && !s.highlight_free),
+                            (t("Continue", "Continuous"), s.highlight_free),
+                        ],
+                    ),
+                );
+                if let Some(i) = speed {
                     actions.push(Action::SetSpeed(i));
+                }
+                if let Some(i) = free {
+                    actions.push(Action::SetFreeAid(i));
                 }
                 section(ui, th, t("NIVEAU", "LEVEL"));
                 ui.horizontal(|ui| {
@@ -1291,25 +1315,6 @@ impl App {
                         actions.push(Action::SkipLevel);
                     }
                 });
-                let (arrows, free) = pair(
-                    ui,
-                    198.0,
-                    (t("FLÈCHES", "ARROWS"), &[(t("Colorées", "Coloured"), s.colored), (t("Une couleur", "One colour"), !s.colored)]),
-                    (
-                        t("AIDE : FLÈCHES LIBÉRÉES", "AID: FREED ARROWS"),
-                        &[
-                            (t("Aucune", "None"), !s.freed_halo && !s.highlight_free),
-                            (t("Brève", "Brief"), s.freed_halo && !s.highlight_free),
-                            (t("Continue", "Continuous"), s.highlight_free),
-                        ],
-                    ),
-                );
-                if let Some(i) = arrows {
-                    actions.push(Action::SetColored(i == 0));
-                }
-                if let Some(i) = free {
-                    actions.push(Action::SetFreeAid(i));
-                }
                 section(ui, th, t("SON DES FLÈCHES", "ARROW SOUND"));
                 let sets: Vec<(&str, bool)> =
                     sounds::SET_NAMES.iter().enumerate().map(|(i, (fr, en))| (t(fr, en), i == s.sound_set)).collect();
@@ -1318,14 +1323,14 @@ impl App {
                 }
                 let current = MIN_ZOOMS.iter().position(|(_, _, z)| (*z as f64 - s.min_zoom).abs() < 0.01);
                 let items: Vec<(&str, bool)> = MIN_ZOOMS.iter().enumerate().map(|(i, (fr, en, _))| (t(fr, en), current == Some(i))).collect();
-                let (sound, zoom) = pair(
+                let (arrows, zoom) = pair(
                     ui,
-                    166.0,
-                    (t("SONS", "SOUND"), &[(t("Activés", "On"), s.sound), (t("Coupés", "Off"), !s.sound)]),
+                    200.0,
+                    (t("FLÈCHES", "ARROWS"), &[(t("Colorées", "Coloured"), s.colored), (t("Une couleur", "One colour"), !s.colored)]),
                     (t("ZOOM ARRIÈRE MAXIMAL (MOLETTE)", "MAXIMUM ZOOM OUT (WHEEL)"), &items),
                 );
-                if let Some(i) = sound {
-                    actions.push(Action::SetSound(i == 0));
+                if let Some(i) = arrows {
+                    actions.push(Action::SetColored(i == 0));
                 }
                 if let Some(i) = zoom {
                     actions.push(Action::SetMinZoom(MIN_ZOOMS[i].2));
@@ -1751,7 +1756,7 @@ impl App {
             }
             15 => {
                 self.apply(Action::OpenOptions, ctx, now);
-                self.apply(Action::SetDark(true), ctx, now);
+                self.apply(Action::SetTheme(1), ctx, now);
                 wait = 0.3;
             }
             16 => self.snap(ctx, &t, "4-options-sombre"),
@@ -1809,7 +1814,7 @@ impl App {
             }
             25 => self.snap(ctx, &t, "7-silhouette-sombre"),
             26 => {
-                self.apply(Action::SetDark(false), ctx, now);
+                self.apply(Action::SetTheme(0), ctx, now);
                 // Rythme de la difficulté progressive : un même numéro donne un niveau plus gros
                 // quand le rythme monte, et le rythme lent reste celui d'origine (24 flèches).
                 self.s.levels[0] = 12;
@@ -1928,6 +1933,17 @@ impl App {
                     b(self.paused),
                     b(self.clock.since.is_some())
                 ));
+            }
+            // Les trois thèmes ajoutés en 1.13.0, un par capture.
+            43 | 45 | 47 => {
+                self.apply(Action::SetTheme(2 + (t.step as usize - 43) / 2), ctx, now);
+                wait = 0.3;
+            }
+            44 => self.snap(ctx, &t, "14-pastel"),
+            46 => self.snap(ctx, &t, "15-neon"),
+            48 => {
+                self.snap(ctx, &t, "16-sepia");
+                t.log.push(format!("Thèmes : {} proposés, dernier essayé = {}", THEME_NAMES.len(), THEME_NAMES[self.s.theme_id()].0));
                 t.log.push("Parcours terminé sans exception.".to_owned());
                 wait = 0.3;
             }

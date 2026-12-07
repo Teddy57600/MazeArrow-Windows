@@ -89,7 +89,7 @@ The executable is not code-signed, so Windows SmartScreen may show a warning on 
 - **Five sound sets**: marimba (the default), water drop, chime, harp, or the original "classic"
   pops. The note rises when arrows leave in quick succession. All sounds are synthesized by the
   game; no audio file is shipped.
-- **Light and dark themes**, with coloured or single-colour arrows.
+- **Five colour themes**: light, dark, pastel, neon and sepia, with coloured or single-colour arrows.
 - **Zoom in, zoom out and pan**: the mouse wheel enlarges a large board or shrinks the display.
   A reduced size is kept for the next levels and the next launch; how far the display can shrink
   is set in the options.

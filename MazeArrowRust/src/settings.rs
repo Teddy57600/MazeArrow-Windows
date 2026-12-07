@@ -71,7 +71,10 @@ pub struct WindowPlacement {
 #[derive(Serialize, Deserialize, Clone)]
 #[serde(rename_all = "PascalCase", default)]
 pub struct Settings {
+    /// Fond sombre : tenu à jour d'après `theme`, pour les versions antérieures à la 1.13.0.
     pub dark: bool,
+    /// Thème (indice de `theme::THEME_NAMES`) ; -1 = pas encore choisi, on suit alors `dark`.
+    pub theme: i32,
     pub zen: bool,
     pub sound: bool,
     pub colored: bool,
@@ -119,6 +122,7 @@ impl Default for Settings {
     fn default() -> Self {
         Self {
             dark: false,
+            theme: -1,
             zen: false,
             sound: true,
             colored: true,
@@ -155,6 +159,11 @@ fn file_path() -> Option<PathBuf> {
 const RHYTHM_RECORDS: i32 = 1;
 
 impl Settings {
+    /// Thème en cours : celui qui a été choisi, sinon clair ou sombre selon `dark`.
+    pub fn theme_id(&self) -> usize {
+        if (0..crate::theme::THEME_NAMES.len() as i32).contains(&self.theme) { self.theme as usize } else { self.dark as usize }
+    }
+
     /// Rythme qui s'applique à une difficulté : celui des options en progressif, aucun ailleurs.
     pub fn speed_for(&self, difficulty: usize) -> usize {
         if difficulty == 0 { self.progress_speed } else { 0 }

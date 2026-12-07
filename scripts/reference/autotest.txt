@@ -26,4 +26,5 @@ Retour au jeu : défi fermé = True, difficulté 4 niveau 6
 Statistiques : carte = True, parties gagnées = 2, flèches bloquées = 5
 Pause : active = True, chronomètre arrêté = True, plateau bloqué = True
 Reprise : pause = False, chronomètre relancé = True
+Thèmes : 5 proposés, dernier essayé = Sépia
 Parcours terminé sans exception.
